@@ -7,13 +7,9 @@ RUN cd client && npm run build
 
 FROM node:22-alpine
 RUN apk add --no-cache ffmpeg python3 make g++ chromium gcompat font-noto-emoji
-RUN npm install -g @puppeteer/browsers && \
-  npx @puppeteer/browsers install chrome-headless-shell@latest && \
-  CHS_BIN=$(find /chrome-headless-shell -name chrome-headless-shell -type f) && \
-  ln -sf "$CHS_BIN" /usr/local/bin/chrome-headless-shell
 ENV CHROMIUM_PATH=/usr/bin/chromium-browser
-ENV CHROME_HEADLESS_SHELL_PATH=/usr/local/bin/chrome-headless-shell
-ENV HYPERFRAMES_BROWSER_PATH=/usr/local/bin/chrome-headless-shell
+ENV CHROME_HEADLESS_SHELL_PATH=/usr/bin/chromium-browser
+ENV HYPERFRAMES_BROWSER_PATH=/usr/bin/chromium-browser
 WORKDIR /app
 COPY server/package.json server/package-lock.json* ./server/
 RUN cd server && npm ci --omit=dev
