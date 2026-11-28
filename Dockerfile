@@ -6,11 +6,18 @@ COPY client/ ./client/
 RUN cd client && npm run build
 
 FROM node:22-alpine
-RUN apk add --no-cache ffmpeg python3 make g++ chromium gcompat font-noto-emoji procps
-RUN npm install -g @puppeteer/browsers && \
-  npx @puppeteer/browsers install chrome-headless-shell@155.0.8055.0 && \
-  CHS_BIN=$(find /chrome-headless-shell -name chrome-headless-shell -type f | head -1) && \
-  ln -sf "$CHS_BIN" /usr/local/bin/chrome-headless-shell
+RUN apk add --no-cache ffmpeg python3 make g++ chromium gcompat font-noto-emoji procps curl unzip
+# HyperFrames frame capture needs chrome-headless-shell (full chromium stalls:
+# "BeginFrame did not run"). Fetch it explicitly over IPv4 — the host's IPv6
+# path to storage.googleapis.com is rejected with 403 and Coolify builds with
+# --network host.
+ARG CHS_VERSION=155.0.8055.0
+RUN curl -4fsSL -o /tmp/chs.zip \
+      "https://storage.googleapis.com/chrome-for-testing-public/${CHS_VERSION}/linux64/chrome-headless-shell-linux64.zip" \
+ && mkdir -p /opt/chs \
+ && unzip -q /tmp/chs.zip -d /opt/chs \
+ && rm /tmp/chs.zip \
+ && ln -sf /opt/chs/chrome-headless-shell-linux64/chrome-headless-shell /usr/local/bin/chrome-headless-shell
 ENV CHROMIUM_PATH=/usr/bin/chromium-browser
 ENV CHROME_HEADLESS_SHELL_PATH=/usr/local/bin/chrome-headless-shell
 ENV HYPERFRAMES_BROWSER_PATH=/usr/local/bin/chrome-headless-shell
