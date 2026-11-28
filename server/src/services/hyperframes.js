@@ -46,13 +46,20 @@ export class HyperFramesEngine {
       await new Promise((resolve, reject) => {
         execFile('npx', ['hyperframes', 'lint', this.workDir], {
           stdio: 'pipe', timeout: 30000, maxBuffer: 1024 * 1024,
-        }, (err) => err ? reject(err) : resolve());
+        }, (err, stdout, stderr) => {
+          if (err) {
+            // CLI writes diagnostics to stdout; stderr is usually empty
+            err.capturedOutput = `${stdout || ''}${stderr || ''}`.trim();
+            return reject(err);
+          }
+          resolve(stdout);
+        });
       });
       return { ok: true, errors: null };
     } catch (e) {
       return {
         ok: false,
-        errors: e.stderr?.toString()?.slice(0, 500) || e.message,
+        errors: (e.capturedOutput || e.stderr?.toString() || e.message).slice(-1500),
       };
     }
   }
@@ -86,7 +93,9 @@ export class HyperFramesEngine {
           maxBuffer: 10 * 1024 * 1024,
         }, (err, stdout, stderr) => {
           if (err) {
-            reject(new Error(stderr?.slice(0, 500) || err.message));
+            // Keep the tail: the real failure is at the end of the CLI output
+            const out = `${stdout || ''}\n${stderr || ''}`.trim();
+            reject(new Error(out ? out.slice(-1500) : err.message));
           } else {
             resolve(stdout);
           }
