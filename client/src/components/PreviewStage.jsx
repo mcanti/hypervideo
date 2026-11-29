@@ -29,6 +29,21 @@ function textOutsideSafeArea(player) {
 }
 
 /** The output side of the workspace: actions, player, messages and scene strip. */
+const number = value => Number(value).toLocaleString('ro-RO');
+
+/** What the analysis of a source video used. */
+function Consumption({ frames, frameLimit, transcriptCharacters, tokens, downloadedMB, transcribedOn, part }) {
+  const time = seconds => fmtTime(Math.floor(seconds));
+  return <details className={styles.narration}>
+    <summary>Analiza sursei · {tokens?.total != null ? `${number(tokens.total)} tokeni Gemini` : `${frames} cadre`}</summary>
+    <p>{[`${frames} cadre trimise (limita ${frameLimit})`,
+      transcriptCharacters ? `transcript local de ${number(transcriptCharacters)} caractere${transcribedOn ? ` (${transcribedOn === 'cuda' ? 'GPU' : 'CPU'})` : ''}` : 'fără sunet transcris',
+      tokens?.input != null && `intrare ${number(tokens.input)} tokeni${tokens.images != null ? `, din care imagini ${number(tokens.images)}` : ''}`,
+      downloadedMB ? `descărcat ${number(downloadedMB)} MB` : 'nimic descărcat',
+      part && `interval ${time(part.start)}–${time(part.end)}`].filter(Boolean).join(' · ')}. Videoclipul original nu a fost trimis către AI.</p>
+  </details>;
+}
+
 export default function PreviewStage({ videoId, mode, status, error, formSize, settingsRevision, startingRender, onRender, onEditScene, onError }) {
   const { t } = useTranslation();
   const playerRef = useRef(null);
@@ -138,6 +153,7 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
       <div className={styles.details}>
         {error && <div className={styles.error} role="alert"><AlertCircle size={16} /><span>{error}</span></div>}
         {hasPreview && warnings.map(warning => <div className={styles.warning} role="status" key={warning.type}><AlertCircle size={16} /><span><b>{t(WARNING_LABELS[warning.type] || WARNING_LABELS.audio)}</b> {warning.message}</span></div>)}
+        {hasPreview && status?.debugInfo?.source_video?.consumption && <Consumption {...status.debugInfo.source_video.consumption} />}
         {safeArea && safeWarning && <p className={styles.warning} role="status">Textul vizibil depășește ghidul de zonă sigură și poate fi acoperit sau decupat.</p>}
         {scenes.length > 0 && <div className={styles.scenes}>
           <div className={styles.scenesHeader}><strong>Scene</strong><button type="button" className={styles.button} onClick={() => onEditScene(scenes[0].id)}><Film size={14} /> Editează în timeline</button></div>

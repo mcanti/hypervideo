@@ -98,7 +98,7 @@ export async function prepareSummary({ projectId, source, brief, seconds, range 
     }
     // What the analysis cost, shown to the user.
     const consumption = {
-      frames: frames.length, frameLimit: maxFrames, transcriptCharacters: speech.segments.reduce((sum, segment) => sum + segment.text.length, 0), language: speech.language,
+      frames: frames.length, frameLimit: maxFrames, transcriptCharacters: speech.segments.reduce((sum, segment) => sum + segment.text.length, 0), language: speech.language, transcribedOn: speech.device || '',
       tokens: analysis.tokens, downloadedMB, part: part.partial ? { start: part.start, end: part.end } : null,
     };
     const result = { url: source.url || null, title, author, duration: facts.duration, width: picture.width, height: picture.height, summary: analysis.summary, consumption, moments };

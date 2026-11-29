@@ -36,6 +36,7 @@ export async function transcribe(audioFile, { timeoutMs = 45 * 60_000 } = {}) {
   if (response.status !== 200 || !Array.isArray(result.segments)) throw problem(502, `Transcrierea a eșuat: ${result.error || response.status}`);
   return {
     language: String(result.language || ''),
+    device: String(result.device || ''),
     segments: result.segments.filter(item => Number.isFinite(item?.start) && typeof item.text === 'string' && item.text.trim()).map(item => ({ start: item.start, end: item.end, text: item.text.trim() })),
   };
 }

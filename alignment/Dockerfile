@@ -10,7 +10,7 @@ RUN python -c 'import torch, torchaudio, whisperx.alignment, faster_whisper'
 # CUDA libraries for transcription on an NVIDIA card (see docker-compose.gpu.yml).
 # Off by default, so the usual image does not grow.
 ARG WHISPER_GPU=0
-RUN if [ "$WHISPER_GPU" = "1" ]; then pip install --no-cache-dir nvidia-cublas-cu12==12.4.1.127 nvidia-cudnn-cu12==8.9.2.26; fi
+RUN if [ "$WHISPER_GPU" = "1" ]; then pip install --no-cache-dir nvidia-cublas-cu12==12.4.5.8 nvidia-cudnn-cu12==8.9.2.26; fi
 COPY scripts/align-narration.py /app/align_narration.py
 COPY scripts/transcribe-audio.py /app/transcribe_audio.py
 COPY alignment/server.py /app/server.py

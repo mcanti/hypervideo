@@ -3,7 +3,7 @@ const DEFAULTS = {
   brief: '', audience: '', creativeStyle: '', creativeGoal: '', brandColor: '#7667e8', brandFont: 'Arial',
   duration: 10, width: 1280, height: 720, useAudio: false, audioPrompt: '', narrationStyle: '', voiceName: 'Kore', useWebsite: false, sourceUrl: '', threeD: 'auto',
   // Recap of a source video: the link or clip the rights were confirmed for, and its own settings.
-  sourceRightsFor: '', summaryNarration: true, summaryDuration: 60,
+  sourceRightsFor: '', summaryNarration: true, summaryDuration: 60, sourceFrom: '', sourceTo: '', sourceFrames: 100,
 };
 export const FORM_KEYS = Object.keys(DEFAULTS);
 

@@ -47,7 +47,7 @@ beforeAll(async () => {
   projectId = (await request(app).post('/api/projects').send({ name: 'Sumar' })).body.id;
   source = await upload('interviu', mp4);
   const frame = await upload('cadru', png);
-  vi.mocked(prepareSummary).mockResolvedValue({ url: link, title: 'Titlul sursei', author: 'Autor', summary: 'Rezumat', width: 1280, height: 720, tokens: 1,
+  vi.mocked(prepareSummary).mockResolvedValue({ url: link, title: 'Titlul sursei', author: 'Autor', summary: 'Rezumat', width: 1280, height: 720, consumption: { frames: 12, tokens: { total: 1 }, part: null },
     moments: [{ idea: 'Idee principală', shows: 'ecran', kind: 'frame', start: 1, end: 5, asset: frame }] });
 });
 afterAll(async () => { delete process.env.GEMINI_API_KEY; await fs.rm(dir, { recursive: true, force: true }); });
@@ -62,6 +62,24 @@ describe('generating a recap', () => {
     expect(await versions()).toEqual([]);
     expect(prepareSummary).not.toHaveBeenCalled();
   });
+
+  it('passes the part to analyse and the frame limit, and refuses a wrong interval', async () => {
+    for (const options of [{ sourceFrom: 'abc' }, { sourceFrom: '02:00', sourceTo: '01:00' }, { sourceTo: '0' }]) {
+      const response = await generate(`sumar ${link}`, { sourceRights: true, ...options });
+      expect([response.status, response.body.error], JSON.stringify(options)).toEqual([400, expect.stringContaining('Interval invalid')]);
+    }
+    expect(prepareSummary).not.toHaveBeenCalled();
+    for (const [options, range, maxFrames] of [[{ sourceFrom: '1:00:00', sourceTo: '1:10:00', sourceFrames: 40 }, { start: 3600, end: 4200 }, 40],
+      [{ sourceFrom: ' 02:30 ', sourceFrames: 5000 }, { start: 150, end: null }, 100], [{}, null, 100]]) {
+      vi.mocked(prepareSummary).mockClear();
+      const response = await generate(`sumar ${link}`, { sourceRights: true, ...options });
+      await ready(response.body.videoId);
+      expect(vi.mocked(prepareSummary).mock.calls[0][0]).toMatchObject({ range, maxFrames });
+      const status = (await request(app).get(`/api/video/${response.body.videoId}/status`)).body;
+      expect(status.debugInfo.source_video.consumption).toMatchObject({ frames: 12 });
+      await request(app).delete(`/api/projects/${projectId}/versions/${(await versions())[0].id}`);
+    }
+  }, 30000);
 
   it('adds the footage to the version, tells the composer what to say and credits the source', async () => {
     const response = await generate(`Creează un sumar de la ${link}`, { sourceRights: true, useAudio: true });

@@ -8,4 +8,8 @@
 .box label { display:flex; align-items:center; gap:7px; cursor:pointer; }
 .rights { font-weight:600; color:#1d2030; }
 .row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; }
-.row input[type="number"] { width:70px; padding:5px 8px; border:1px solid #e2e3eb; border-radius:7px; background:#fff; font:inherit; font-size:12px; }
+.row input[type="number"], .row input[type="text"], .row select { width:70px; padding:5px 8px; border:1px solid #e2e3eb; border-radius:7px; background:#fff; font:inherit; font-size:12px; }
+.row select { width:auto; }
+.row input[aria-invalid="true"] { border-color:#d95757; }
+.analysis { display:flex; flex-direction:column; gap:8px; margin:0; padding:8px 0 0; border:0; border-top:1px solid #e5e0fb; min-width:0; }
+.analysis legend { padding:0; font-weight:600; color:#1d2030; }

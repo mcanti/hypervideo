@@ -1,8 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { findVideoLink, findVideoAsset, parseTime, clock, usableMoments, analyzeVideo, uploadVideo } from './source-video.js';
+import { findVideoLink, findVideoAsset, parseTime, clock, usableMoments, analyzeVideo } from './source-video.js';
 
 afterEach(() => { vi.unstubAllGlobals(); delete process.env.GEMINI_API_KEY; });
 
@@ -45,35 +42,37 @@ describe('moments', () => {
 });
 
 describe('Gemini', () => {
-  it('sends the link with the request and reads the structured answer', async () => {
+  const answer = { usageMetadata: { totalTokenCount: 120, promptTokenCount: 100, promptTokensDetails: [{ modality: 'TEXT', tokenCount: 20 }, { modality: 'IMAGE', tokenCount: 80 }] },
+    candidates: [{ content: { parts: [{ text: '{"title":"T","summary":"S","moments":[{"idea":"i"}]}' }] } }] };
+
+  it('sends only frames and the transcript, never the video or its address', async () => {
     process.env.GEMINI_API_KEY = 'test';
-    const api = vi.fn(async () => new Response(JSON.stringify({ usage: { total_tokens: 10 }, steps: [{ type: 'processing_call' }, { type: 'model_output', content: [{ type: 'text', text: '{"title":"T","summary":"S","moments":[{"idea":"i"}]}' }] }] })));
+    const api = vi.fn(async () => new Response(JSON.stringify(answer)));
     vi.stubGlobal('fetch', api);
-    const result = await analyzeVideo({ uri: 'https://www.youtube.com/watch?v=PmkWP0muTqI' }, { brief: 'sumar în română', seconds: 60 });
-    expect(result).toMatchObject({ title: 'T', summary: 'S', tokens: 10, moments: [{ idea: 'i' }] });
-    const body = JSON.parse(api.mock.calls[0][1].body);
-    expect(body.input[0]).toEqual({ type: 'video', uri: 'https://www.youtube.com/watch?v=PmkWP0muTqI', processing: 'agentic' });
-    expect(body.input[1].text).toContain('sumar în română');
-    expect(body.input[1].text).toContain('8 main points');
-    api.mockImplementationOnce(async () => new Response('{"steps":[]}'));
-    await expect(analyzeVideo({ uri: 'u' }, { brief: 'b', seconds: 30 })).rejects.toThrow(/analiză/);
+    const frames = [{ t: 1, data: Buffer.from('a') }, { t: 75, data: Buffer.from('b') }];
+    const result = await analyzeVideo({ frames, transcript: [{ start: 3, end: 5, text: 'Salut' }], brief: 'sumar în română', seconds: 60 });
+    expect(result).toMatchObject({ title: 'T', summary: 'S', tokens: { total: 120, input: 100, images: 80 }, moments: [{ idea: 'i' }] });
+    const [url, options] = api.mock.calls[0], body = JSON.parse(options.body), parts = body.contents[0].parts;
+    expect(url).toContain(':generateContent');
+    expect(body.generationConfig.mediaResolution).toBe('MEDIA_RESOLUTION_LOW');
+    expect(parts[0].text).toContain('sumar în română');
+    expect(parts[0].text).toContain('8 main points');
+    expect(parts.slice(1, 5)).toEqual([{ text: '[frame 00:01]' }, { inlineData: { mimeType: 'image/jpeg', data: 'YQ==' } },
+      { text: '[frame 01:15]' }, { inlineData: { mimeType: 'image/jpeg', data: 'Yg==' } }]);
+    expect(parts[5].text).toBe('Transcript:\n[00:03] Salut');
+    expect(parts.filter(part => part.inlineData).every(part => part.inlineData.mimeType === 'image/jpeg')).toBe(true);
+    expect(options.body).not.toMatch(/youtube|fileData|file_data|video\//i);
   });
-  it('uploads a local video, waits for it and deletes it afterwards', async () => {
+
+  it('says when there is no speech, and rejects an unreadable answer', async () => {
     process.env.GEMINI_API_KEY = 'test';
-    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'upload-')), file = path.join(dir, 'v.mp4');
-    await fs.writeFile(file, 'video');
-    const states = ['PROCESSING', 'ACTIVE'];
-    const api = vi.fn(async (url, options) => {
-      if (options.headers['X-Goog-Upload-Command'] === 'start') return new Response('', { headers: { 'x-goog-upload-url': 'https://upload.example/session' } });
-      if (url === 'https://upload.example/session') return new Response(JSON.stringify({ file: { name: 'files/1', state: 'PROCESSING' } }));
-      if (options.method === 'DELETE') return new Response('{}');
-      return new Response(JSON.stringify({ name: 'files/1', uri: 'gemini://1', mimeType: 'video/mp4', state: states.shift() }));
-    });
+    const api = vi.fn(async () => new Response(JSON.stringify(answer)));
     vi.stubGlobal('fetch', api);
-    const video = await uploadVideo(file, 'video/mp4', { pollMs: 1 });
-    expect(video).toMatchObject({ uri: 'gemini://1', mimeType: 'video/mp4' });
-    await video.remove();
-    expect(api.mock.calls.at(-1)[1].method).toBe('DELETE');
-    await fs.rm(dir, { recursive: true, force: true });
+    await analyzeVideo({ frames: [{ t: 1, data: Buffer.from('a') }], brief: 'b', seconds: 30 });
+    const parts = JSON.parse(api.mock.calls[0][1].body).contents[0].parts;
+    expect(parts[0].text).toContain('no transcript');
+    expect(parts).toHaveLength(3);
+    api.mockImplementationOnce(async () => new Response('{"candidates":[]}'));
+    await expect(analyzeVideo({ frames: [], brief: 'b', seconds: 30 })).rejects.toThrow(/analiză/);
   });
 });

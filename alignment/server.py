@@ -12,6 +12,8 @@ from transcribe_audio import transcribe_file
 
 MAX_BODY = 140 * 1024 * 1024
 lock = threading.Lock()  # Models are memory hungry; serialize access and model changes.
+# Its own lock: a long transcription must not hold back the alignment of a short narration.
+transcribe_lock = threading.Lock()
 LANGUAGE = '[a-z]{2,3}'
 
 class Handler(BaseHTTPRequestHandler):
@@ -57,7 +59,7 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(audio)
             del audio, body
             if self.path == '/transcribe':
-                with lock:
+                with transcribe_lock:
                     result = transcribe_file(filename, language)
                 self.reply(200, result)
                 return

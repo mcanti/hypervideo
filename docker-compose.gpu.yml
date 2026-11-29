@@ -1,0 +1,24 @@
+# Optional, local only: transcription on an NVIDIA card under WSL2.
+# The production compose file does not use it.
+#
+#   docker compose -f docker-compose.dev.yml -f docker-compose.gpu.yml up -d --build
+#
+# The card is reached through the WSL2 device and driver libraries, so neither
+# the NVIDIA container toolkit nor root access is needed. If the card cannot be
+# used, the worker transcribes on the CPU and says so in its log.
+services:
+  alignment:
+    # A name of its own, so switching back does not require a rebuild.
+    image: www2video-alignment-gpu
+    build:
+      args:
+        WHISPER_GPU: "1"
+    devices:
+      - /dev/dxg:/dev/dxg
+    volumes:
+      - /usr/lib/wsl:/usr/lib/wsl:ro
+    environment:
+      LD_LIBRARY_PATH: /usr/lib/wsl/lib:/usr/local/lib/python3.11/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.11/site-packages/nvidia/cudnn/lib
+      WHISPER_DEVICE: cuda
+      WHISPER_COMPUTE_TYPE: int8_float32
+      WHISPER_MODEL: ${WHISPER_MODEL:-small}

@@ -239,7 +239,8 @@ export default function Generator({ project = null, projectTitle = null, project
     if (project) { options.projectId = project.id; options.assetIds = assetIdsIn(text); }
     if (source) {
       Object.assign(options, { sourceRights: true, sourceRightsFor: source.key, summaryNarration: form.summaryNarration,
-        summaryDuration: Number(form.summaryDuration) || 60, duration: Math.max(30, Number(form.summaryDuration) || 60), useAudio: form.summaryNarration });
+        summaryDuration: Number(form.summaryDuration) || 60, duration: Math.max(30, Number(form.summaryDuration) || 60), useAudio: form.summaryNarration,
+        sourceFrom: form.sourceFrom.trim(), sourceTo: form.sourceTo.trim(), sourceFrames: form.sourceFrames });
     }
     // The narration of a recap is written from the source, not from an earlier script.
     if (options.useAudio && !source && form.audioPrompt.trim()) options.audioPrompt = form.audioPrompt.trim();

@@ -38,7 +38,22 @@ describe('video recap', () => {
     fireEvent.change(screen.getByLabelText('Durata sumarului (sec)'), { target: { value: '90' } });
     fireEvent.click(generate());
     await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === '/api/video/generate')).toBe(true));
-    expect(sent()).toMatchObject({ sourceRights: true, duration: 90, useAudio: true, projectId: 'p' });
+    expect(sent()).toMatchObject({ sourceRights: true, duration: 90, useAudio: true, projectId: 'p', sourceFrom: '', sourceTo: '', sourceFrames: 100 });
+  });
+
+  it('sends the part to analyse and the frame limit', async () => {
+    show();
+    write(`sumar ${link}`);
+    fireEvent.click(screen.getByRole('checkbox', { name: /Am dreptul/ }));
+    fireEvent.change(screen.getByLabelText('De la'), { target: { value: 'ab' } });
+    expect(screen.getByLabelText('De la')).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(screen.getByLabelText('De la'), { target: { value: '1:00:00 ' } });
+    fireEvent.change(screen.getByLabelText('Până la'), { target: { value: '1:10:00' } });
+    expect(screen.getByLabelText('De la')).toHaveAttribute('aria-invalid', 'false');
+    fireEvent.change(screen.getByLabelText('Cadre pentru AI'), { target: { value: '40' } });
+    fireEvent.click(generate());
+    await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === '/api/video/generate')).toBe(true));
+    expect(sent()).toMatchObject({ sourceFrom: '1:00:00', sourceTo: '1:10:00', sourceFrames: 40 });
   });
 
   it('asks again for another video and leaves an ordinary brief as before', async () => {
