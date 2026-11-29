@@ -6,6 +6,7 @@ import sys
 import threading
 import types
 import unittest
+from unittest import mock
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -56,6 +57,13 @@ class WorkerTest(unittest.TestCase):
         path, audio, transcript, language = seen[-1]
         self.assertEqual((audio, transcript, language), (b'audio', 'salut', 'ro'))
         self.assertFalse(os.path.exists(path))
+
+    def test_ignores_the_port_of_the_web_server(self):
+        with mock.patch.dict(os.environ, {'PORT': '3017'}):
+            os.environ.pop('ALIGNMENT_PORT', None)
+            self.assertEqual(module.listen_port(), 8080)
+            os.environ['ALIGNMENT_PORT'] = '9000'
+            self.assertEqual(module.listen_port(), 9000)
 
     def test_transcribes_audio_without_a_given_language(self):
         status, result = self.request({'audio':base64.b64encode(b'speech').decode()}, '/transcribe')

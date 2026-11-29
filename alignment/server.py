@@ -86,5 +86,10 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         print('%s - %s' % (self.address_string(), format % args), flush=True)
 
+def listen_port():
+    # Not `PORT`: platforms such as Coolify give every service of a stack the
+    # application's variables, and that one belongs to the web server.
+    return int(os.environ.get('ALIGNMENT_PORT') or 8080)
+
 if __name__ == '__main__':
-    ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', '8080'))), Handler).serve_forever()
+    ThreadingHTTPServer(('0.0.0.0', listen_port()), Handler).serve_forever()
