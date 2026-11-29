@@ -1,6 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useTranslation } from '../i18n/useTranslation.jsx';
 import styles from './Generator.module.css';
+import { scheduleDraft, flushDraft, readPendingDraft } from './projectDraft.js';
+import NarrationEditor from '../components/NarrationEditor.jsx';
+import CompareVersions from '../components/CompareVersions.jsx';
 
 // ── Lucide Icons ──
 import {
@@ -21,6 +24,7 @@ function usePollStatus(videoId, onReady) {
   useEffect(() => {
     if (!videoId) return;
     let cancelled = false;
+    let timer;
 
     const poll = async () => {
       try {
@@ -33,14 +37,14 @@ function usePollStatus(videoId, onReady) {
           if (onReady) onReady(data);
           if (data.status === 'ready' || data.status === 'failed') return;
         }
-        setTimeout(poll, 1500);
+        timer = setTimeout(poll, 1500);
       } catch {
-        if (!cancelled) setTimeout(poll, 3000);
+        if (!cancelled) timer = setTimeout(poll, 3000);
       }
     };
 
     poll();
-    return () => { cancelled = true; };
+    return () => { cancelled = true; clearTimeout(timer); };
   }, [videoId]);
 
   return status;
@@ -140,20 +144,39 @@ const StatusIcon = ({ status }) => {
 
 /* ========== MAIN COMPONENT ========== */
 
-export default function Generator() {
+export default function Generator({ project = null, onProjectRefresh = () => {} }) {
   const { t, lang, toggleLang } = useTranslation();
+  const [initialDraft] = useState(() => readPendingDraft(project?.id) || {brief:project?.brief || '',settings:project?.settings || {}});
 
   /* ---- State ---- */
-  const [prompt, setPrompt] = useState('');
-  const [url, setUrl] = useState('');
-  const [duration, setDuration] = useState(10);
-  const [width, setWidth] = useState(1280);
-  const [height, setHeight] = useState(720);
-  const [useWebsite, setUseWebsite] = useState(false);
-  const [useAudio, setUseAudio] = useState(false);
-  const [useSubtitles, setUseSubtitles] = useState(false);
-  const [audioPrompt, setAudioPrompt] = useState('');
-  const [voiceName, setVoiceName] = useState('Kore');
+  const [prompt, setPrompt] = useState(initialDraft.brief);
+  const [mentionQuery, setMentionQuery] = useState(null);
+  const [mentionStart, setMentionStart] = useState(0);
+  const promptRef = useRef(null);
+  const [parentVersion, setParentVersion] = useState(null);
+  const [adjustment, setAdjustment] = useState('');
+  const [adjustMention, setAdjustMention] = useState(null);
+  const adjustRef = useRef(null);
+  const [saveState, setSaveState] = useState('');
+  const [audience, setAudience] = useState(initialDraft.settings.audience || '');
+  const [creativeStyle, setCreativeStyle] = useState(initialDraft.settings.creativeStyle || '');
+  const [creativeGoal, setCreativeGoal] = useState(initialDraft.settings.creativeGoal || '');
+  const [brandColor, setBrandColor] = useState(initialDraft.settings.brandColor || '#7667e8');
+  const [brandFont, setBrandFont] = useState(initialDraft.settings.brandFont || 'Arial');
+  const [assisting, setAssisting] = useState(false);
+  const [suggestion, setSuggestion] = useState('');
+  const [assistError, setAssistError] = useState('');
+  const [storyboard, setStoryboard] = useState([]);
+  const [storyboarding, setStoryboarding] = useState(false);
+  const [url, setUrl] = useState(initialDraft.settings.sourceUrl || '');
+  const [duration, setDuration] = useState(initialDraft.settings.duration ?? 10);
+  const [width, setWidth] = useState(initialDraft.settings.width ?? 1280);
+  const [height, setHeight] = useState(initialDraft.settings.height ?? 720);
+  const [useWebsite, setUseWebsite] = useState(initialDraft.settings.useWebsite ?? false);
+  const [useAudio, setUseAudio] = useState(initialDraft.settings.useAudio ?? false);
+  const [useSubtitles, setUseSubtitles] = useState(initialDraft.settings.useSubtitles ?? false);
+  const [audioPrompt, setAudioPrompt] = useState(initialDraft.settings.audioPrompt ?? '');
+  const [voiceName, setVoiceName] = useState(initialDraft.settings.voiceName ?? 'Kore');
   const [videoId, setVideoId] = useState(null);
   const [mode, setMode] = useState('idle');
   const [history, setHistory] = useState(loadHistory);
@@ -169,6 +192,9 @@ export default function Generator() {
   const [previewExpanded, setPreviewExpanded] = useState(false);
   const [playerReady, setPlayerReady] = useState(false);
   const [playerDuration, setPlayerDuration] = useState(0);
+  const [scenes, setScenes] = useState([]);
+  const [showSafeArea, setShowSafeArea] = useState(false);
+  const [safeWarning, setSafeWarning] = useState(false);
 
   /* ---- Stock video state ---- */
   const [useStockVideo, setUseStockVideo] = useState(false);
@@ -187,6 +213,48 @@ export default function Generator() {
 
   /* ── SINGLE collapsible settings section ── */
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const latestDraft = useRef(null);
+  latestDraft.current = { brief:prompt, settings:{...initialDraft.settings,duration,width,height,useWebsite,useAudio,useSubtitles,audioPrompt,voiceName,sourceUrl:url,brandColor,brandFont,audience,creativeStyle,creativeGoal} };
+
+  // Keep project saves ordered and flush before navigation, duplication or export.
+  useEffect(() => {
+    if (!project) return;
+    const flush = () => { flushDraft(project.id, {keepalive:true}).catch(() => {}); };
+    window.addEventListener('pagehide', flush);
+    return () => { window.removeEventListener('pagehide', flush); flush(); };
+  }, [project?.id]);
+
+  useEffect(() => {
+    if (!project) return;
+    scheduleDraft(project.id, latestDraft.current, setSaveState);
+  }, [project?.id, prompt, duration, width, height, useWebsite, useAudio, useSubtitles, audioPrompt, voiceName, url, brandColor, brandFont, audience, creativeStyle, creativeGoal]);
+
+  const assetIdsIn = text => [...new Set([...text.matchAll(/@\[([^\]]+)\]\(([0-9a-f-]{36})\)/gi)].map(match => match[2]))];
+  const handlePromptChange = event => {
+    const value = event.target.value; const caret = event.target.selectionStart;
+    setPrompt(value);
+    const match = value.slice(0, caret).match(/(?:^|\s)@([^\s@\[\]]*)$/);
+    if (match && project) { setMentionQuery(match[1].toLowerCase()); setMentionStart(caret - match[1].length - 1); }
+    else setMentionQuery(null);
+  };
+  const insertMention = asset => {
+    const caret = promptRef.current?.selectionStart ?? prompt.length;
+    const token = `@[${asset.name.replace(/[\[\]]/g, '')}](${asset.id})`;
+    setPrompt(prompt.slice(0, mentionStart) + token + ' ' + prompt.slice(caret));
+    setMentionQuery(null); promptRef.current?.focus();
+  };
+  const handleAdjustmentChange = event => {
+    const value = event.target.value, caret = event.target.selectionStart;
+    setAdjustment(value);
+    const match = value.slice(0, caret).match(/(?:^|\s)@([^\s@\[\]]*)$/);
+    setAdjustMention(match ? { query:match[1].toLowerCase(), start:caret - match[1].length - 1 } : null);
+  };
+  const insertAdjustMention = asset => {
+    const caret = adjustRef.current?.selectionStart ?? adjustment.length;
+    const token = `@[${asset.name.replace(/[\[\]]/g, '')}](${asset.id})`;
+    setAdjustment(adjustment.slice(0, adjustMention.start) + token + ' ' + adjustment.slice(caret));
+    setAdjustMention(null); adjustRef.current?.focus();
+  };
 
   const isDebug = window.location.search.includes('debug=true');
 
@@ -289,11 +357,36 @@ export default function Generator() {
   };
 
   /* ---- Generate ---- */
+  const handleAssist = async () => {
+    setAssisting(true); setAssistError(''); setSuggestion('');
+    try {
+      const res = await fetch(`${API}/api/video/prompt-assist`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt, audience, style: creativeStyle, goal: creativeGoal, duration, language: lang }),
+      });
+      const data = await res.json();
+      if (!res.ok || data.error) throw new Error(data.error || 'Assistant unavailable');
+      setSuggestion(data.prompt);
+    } catch (err) { setAssistError(err.message); }
+    finally { setAssisting(false); }
+  };
+
+  const handleStoryboard = async () => {
+    setStoryboarding(true); setAssistError('');
+    try {
+      const res = await fetch(`${API}/api/video/storyboard`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,duration})});
+      const data = await res.json(); if (!res.ok || data.error) throw new Error(data.error || 'Storyboard unavailable');
+      setStoryboard(data.scenes);
+    } catch (err) { setAssistError(err.message); } finally { setStoryboarding(false); }
+  };
+
   const handleGenerate = async () => {
     const text = prompt.trim();
     if (!text) return;
     setVideoId(null); setMode('generating'); setError(''); setDebugHtml('');
     const options = { quality: 'draft', duration, width, height, useAudio, useSubtitles, voiceName };
+    options.brandColors = [brandColor]; options.brandFonts = [brandFont];
+    if (project) { options.projectId = project.id; options.assetIds = assetIdsIn(text); }
     if (audioPrompt.trim()) options.audioPrompt = audioPrompt.trim();
     if (useWebsite && url.trim()) options.sourceUrl = url.trim();
     if (useStockVideo && selectedStockUrl) {
@@ -309,8 +402,20 @@ export default function Generator() {
       const data = await res.json();
       if (data.error) { setError(data.error); setMode('error'); return; }
       setVideoId(data.videoId);
+      if (project) Promise.resolve(onProjectRefresh()).catch(err => setError(err.message));
       saveToHistory({ id: data.videoId, prompt: text, status: 'generating', duration, width, height, useAudio, useSubtitles, audioPrompt: audioPrompt.trim(), voiceName, useWebsite, sourceUrl: url.trim(), useStockVideo, stockProvider, stockSearchQuery: stockSearchQuery.trim(), selectedStockUrl, created_at: new Date().toISOString() });
       setHistory(loadHistory());
+    } catch (err) { setError(err.message); setMode('error'); }
+  };
+
+  const handleAdjust = async () => {
+    if (!project || !parentVersion?.videoId || !adjustment.trim()) return;
+    setMode('generating'); setError('');
+    try {
+      const response = await fetch(`/api/video/${parentVersion.videoId}/adjust`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:project.id,parentVersionId:parentVersion.id,instruction:adjustment,assetIds:assetIdsIn(adjustment)})});
+      const data = await response.json();
+      if (!response.ok || data.error) throw new Error(data.error || 'Adjust failed');
+      setVideoId(data.videoId); setAdjustment(''); setParentVersion(null); Promise.resolve(onProjectRefresh()).catch(err => setError(err.message));
     } catch (err) { setError(err.message); setMode('error'); }
   };
 
@@ -369,6 +474,49 @@ export default function Generator() {
     setVideoDuration(video.duration || 0);
   }, [mode, videoId]);
 
+  useEffect(() => {
+    if (!videoId || !['preview','preview_composition'].includes(mode)) { setScenes([]); return; }
+    const controller = new AbortController();
+    fetch(`/api/video/${videoId}/composition`,{signal:controller.signal}).then(res=>res.ok ? res.text() : '').then(html=>{
+      if (!html) return;
+      const doc = new DOMParser().parseFromString(html,'text/html');
+      const found = [...doc.querySelectorAll('#root > .clip')].map((el,index)=>({id:el.id || `scene-${index}`,start:Number(el.getAttribute('data-start')),duration:Number(el.getAttribute('data-duration')),title:el.querySelector('h1,h2,h3')?.textContent?.trim().slice(0,60) || `Scena ${index+1}`})).filter(scene=>Number.isFinite(scene.start) && Number.isFinite(scene.duration));
+      setScenes(found);
+    }).catch(err=>{if (err.name !== 'AbortError') setScenes([]);});
+    return ()=>controller.abort();
+  },[videoId,mode]);
+
+  const seekScene = (time) => {
+    if (mode === 'preview' && previewRef.current) previewRef.current.currentTime = time;
+    else if (typeof playerRef.current?.seek === 'function') playerRef.current.seek(time);
+  };
+
+  useEffect(() => {
+    if (!showSafeArea || mode !== 'preview_composition') { setSafeWarning(false); return; }
+    const check = () => {
+      try {
+        const doc = playerRef.current?.iframeElement?.contentDocument;
+        const root = doc?.querySelector('[data-composition-id]');
+        if (!root) { setSafeWarning(false); return; }
+        const bounds = root.getBoundingClientRect();
+        if (!bounds.width || !bounds.height) { setSafeWarning(false); return; }
+        const left = bounds.left + bounds.width * .1, right = bounds.right - bounds.width * .1;
+        const top = bounds.top + bounds.height * .1, bottom = bounds.bottom - bounds.height * .1;
+        const risky = [...root.querySelectorAll('h1,h2,h3,h4,p,span')].some(el => {
+          if (!el.textContent.trim()) return false;
+          for (let node = el; node && node !== root; node = node.parentElement) {
+            const style = doc.defaultView.getComputedStyle(node);
+            if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
+          }
+          const rect = el.getBoundingClientRect();
+          return rect.width > 0 && rect.height > 0 && (rect.left < left || rect.right > right || rect.top < top || rect.bottom > bottom);
+        });
+        setSafeWarning(risky);
+      } catch { setSafeWarning(false); }
+    };
+    check(); const timer = setInterval(check, 1000); return () => clearInterval(timer);
+  }, [showSafeArea, mode, videoId]);
+
   /* ---- HyperFrames player events ---- */
   useEffect(() => {
     const player = playerRef.current;
@@ -399,10 +547,9 @@ export default function Generator() {
     <div className={styles.app}>
       {/* ══════ HEADER ══════ */}
       <header className={styles.header}>
-        <img src="/assets/logo-inv.png" className={styles.logo} alt="Cognitum" />
+        {!project && <img src="/assets/logo-inv.png" className={styles.logo} alt="Cognitum" />}
         <div className={styles.headerTitleGroup}>
-          <h1 className={styles.title}>{t('header.title')}</h1>
-          <span className={styles.subtitle}>{t('header.subtitle')}</span>
+          {project ? <span className={styles.eyebrow}>EDITOR / HYPERFRAMES</span> : <><h1 className={styles.title}>{t('header.title')}</h1><span className={styles.subtitle}>{t('header.subtitle')}</span></>}
         </div>
         <div className={styles.headerActions}>
           <button onClick={toggleLang} className={styles.iconBtn} title={lang === 'ro' ? 'English' : 'Română'}>
@@ -477,13 +624,31 @@ export default function Generator() {
           {/* ═══ LEFT: FORM ═══ */}
           <div className={styles.formPanel}>
             {/* ── Prompt (always visible) ── */}
+            <div className={styles.studioHeading}>
+              <div><span className={styles.eyebrow}>CREATIVE STUDIO / 01</span><h2>{lang === 'ro' ? 'Ce vrei să creezi?' : 'What will you create?'}</h2><p>{lang === 'ro' ? 'Pornește de la o idee. Construiește un brief cu ajutorul AI.' : 'Start with an idea. Build a creative brief with AI.'}</p></div>
+              <Sparkles size={21} />
+            </div>
             <textarea
+              ref={promptRef}
               value={prompt}
-              onChange={e => setPrompt(e.target.value)}
+              onChange={handlePromptChange}
               placeholder={t('form.prompt_placeholder')}
               rows={5}
               className={styles.promptTextarea}
             />
+            {project && <span className={styles.saveState}>{saveState}</span>}
+            {mentionQuery !== null && <div className={styles.mentionList} role="listbox" aria-label="Materiale proiect">{project.assets.filter(a => a.name.toLowerCase().includes(mentionQuery)).map(asset => <button type="button" role="option" aria-selected="false" key={asset.id} onMouseDown={event => event.preventDefault()} onClick={() => insertMention(asset)}><span>{asset.kind}</span> {asset.name}</button>)}{!project.assets.some(a => a.name.toLowerCase().includes(mentionQuery)) && <span>Nu există materiale potrivite.</span>}</div>}
+            <div className={styles.briefGrid}>
+              <input aria-label={lang === 'ro' ? 'Public țintă' : 'Target audience'} value={audience} onChange={e => setAudience(e.target.value)} placeholder={lang === 'ro' ? 'Public țintă' : 'Target audience'} className={styles.input} />
+              <input aria-label={lang === 'ro' ? 'Stil vizual' : 'Visual style'} value={creativeStyle} onChange={e => setCreativeStyle(e.target.value)} placeholder={lang === 'ro' ? 'Stil vizual' : 'Visual style'} className={styles.input} />
+              <input aria-label={lang === 'ro' ? 'Obiectiv' : 'Goal'} value={creativeGoal} onChange={e => setCreativeGoal(e.target.value)} placeholder={lang === 'ro' ? 'Obiectiv / mesaj' : 'Goal / message'} className={styles.input} />
+            </div>
+            <button type="button" className={styles.assistButton} onClick={handleAssist} disabled={!prompt.trim() || assisting}><Sparkles size={15} /> {assisting ? (lang === 'ro' ? 'Se pregătește…' : 'Creating…') : (lang === 'ro' ? 'Îmbunătățește promptul cu AI' : 'Improve prompt with AI')}</button>
+            <button type="button" className={styles.assistButton} onClick={handleStoryboard} disabled={!prompt.trim() || storyboarding}><Monitor size={15} /> {storyboarding ? 'Se pregătește storyboard-ul…' : 'Propune un storyboard'}</button>
+            {assistError && <p role="alert" className={styles.assistError}>{assistError}</p>}
+            {suggestion && <div className={styles.suggestion}><strong>{lang === 'ro' ? 'Propunere AI' : 'AI suggestion'}</strong><textarea aria-label={lang === 'ro' ? 'Propunere AI' : 'AI suggestion'} value={suggestion} onChange={e => setSuggestion(e.target.value)} rows={6} className={styles.textareaSm} /><div><button type="button" className={styles.assistButton} onClick={() => { setPrompt(suggestion); setSuggestion(''); }}>{lang === 'ro' ? 'Folosește propunerea' : 'Use suggestion'}</button> <button type="button" className={styles.btnGhostSm} onClick={() => setSuggestion('')}>{lang === 'ro' ? 'Renunță' : 'Dismiss'}</button></div></div>}
+            {storyboard.length > 0 && <div className={styles.suggestion}><strong>Storyboard propus</strong><span className={styles.helpText}>Editează scenele înainte să le adaugi în brief. Durată totală: {storyboard.reduce((sum,s)=>sum+(Number(s.duration)||0),0)} / {duration} sec.</span>{storyboard.map((scene,index)=><div className={styles.storyScene} key={index}><input className={styles.input} aria-label={`Titlu scenă ${index+1}`} value={scene.title} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,title:e.target.value}:item))}/><input className={styles.inputSm} aria-label={`Durată scenă ${index+1}`} type="number" min="0.1" step="0.1" value={scene.duration} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,duration:e.target.value}:item))}/><textarea className={styles.textareaSm} aria-label={`Descriere scenă ${index+1}`} rows={2} value={scene.description} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,description:e.target.value}:item))}/></div>)}<div><button type="button" className={styles.assistButton} onClick={()=>{setPrompt(`${prompt}\n\nStoryboard:\n${storyboard.map((s,i)=>`${i+1}. ${s.title} (${s.duration}s): ${s.description}`).join('\n')}`);setStoryboard([]);}}>Adaugă în brief</button> <button type="button" className={styles.btnGhostSm} onClick={()=>setStoryboard([])}>Renunță</button></div></div>}
+
 
             {/* ── SINGLE collapsible SETTINGS section ── */}
             <button
@@ -518,6 +683,10 @@ export default function Generator() {
                     </select>
                   </div>
                 </div>
+
+                <div className={styles.divider} />
+
+                <div className={styles.fieldRow}><div className={styles.fieldSm}><label className={styles.fieldLabel} htmlFor="brand-color">Culoare proiect</label><input id="brand-color" type="color" value={brandColor} onChange={e=>setBrandColor(e.target.value)} /></div><div className={styles.fieldGrow}><label className={styles.fieldLabel} htmlFor="brand-font">Font proiect</label><select id="brand-font" value={brandFont} onChange={e=>setBrandFont(e.target.value)} className={styles.select}>{['Arial','Georgia','Verdana','Tahoma','Trebuchet MS'].map(font=><option key={font}>{font}</option>)}</select></div></div>
 
                 <div className={styles.divider} />
 
@@ -559,11 +728,7 @@ export default function Generator() {
                 )}
 
                 {/* Subtitles */}
-                <label className={styles.checkRow}>
-                  <input type="checkbox" checked={useSubtitles} onChange={e => setUseSubtitles(e.target.checked)} className={styles.checkbox} />
-                  <Subtitles size={16} className={styles.checkIcon} />
-                  <span>{t('form.subtitles')}</span>
-                </label>
+                <div className={styles.checkRow}><Subtitles size={16} className={styles.checkIcon} /><span>Subtitrările se configurează în editorul versiunii, după generare.</span></div>
 
                 <div className={styles.divider} />
 
@@ -658,6 +823,10 @@ export default function Generator() {
 
           {/* ═══ RIGHT: OUTPUT ═══ */}
           <div className={styles.outputPanel}>
+            {project && <div className={styles.versionPanel}><div className={styles.versionHeader}><strong>Versiuni proiect</strong><span>{project.versions.length}</span></div>{project.versions.length === 0 ? <p>Prima compoziție va apărea aici.</p> : project.versions.map(version => <div className={styles.versionRow} key={version.id}><button type="button" onClick={async () => { try { const response = await fetch(`/api/video/${version.videoId}/status`); const data = await response.json(); if (!response.ok) throw new Error(data.error); setVideoId(version.videoId); setMode(data.status === 'ready' ? 'preview' : data.status === 'composition_ready' ? 'preview_composition' : 'generating'); setHistoryStatus(data); setParentVersion(version); } catch (err) { setError(err.message); } }} disabled={!version.videoId}><strong>{version.instruction ? 'Adjust' : 'Generare'}</strong><span>{version.instruction || version.prompt}</span></button><button type="button" disabled={!version.videoId} onClick={() => setParentVersion(version)}>Adjust</button></div>)}{parentVersion && <div className={styles.adjustPanel}><strong>Continuă de la versiunea selectată</strong><p>{parentVersion.instruction || parentVersion.prompt}</p><textarea ref={adjustRef} className={styles.textareaSm} value={adjustment} onChange={handleAdjustmentChange} placeholder="Ce dorești să modifici?" rows={3}/>{adjustMention && <div className={styles.mentionList} role="listbox" aria-label="Materiale pentru ajustare">{project.assets.filter(a => a.name.toLowerCase().includes(adjustMention.query)).map(asset => <button type="button" role="option" aria-selected="false" key={asset.id} onMouseDown={event => event.preventDefault()} onClick={() => insertAdjustMention(asset)}><span>{asset.kind}</span> {asset.name}</button>)}</div>}<button type="button" className={styles.assistButton} disabled={!adjustment.trim() || isGenerating} onClick={handleAdjust}>Aplică ajustarea</button><button type="button" className={styles.btnGhostSm} onClick={()=>setParentVersion(null)}>Renunță</button></div>}</div>}
+            {project && parentVersion && <NarrationEditor projectId={project.id} version={parentVersion} assets={project.assets} onApplied={result => { setVideoId(result.videoId); setMode(result.status === 'composition_ready' ? 'preview_composition' : 'generating'); setParentVersion(null); Promise.resolve(onProjectRefresh()).catch(err => setError(err.message)); }} />}
+            {project && <CompareVersions versions={project.versions} />}
+            {scenes.length > 0 && <div className={styles.scenePanel}><strong>Scene</strong><div>{scenes.map((scene,index)=><button key={`${scene.id}-${index}`} type="button" onClick={()=>seekScene(scene.start)}><span>{String(index+1).padStart(2,'0')}</span><b>{scene.title}</b><small>{fmtTime(scene.start)} · {scene.duration}s</small></button>)}</div></div>}
             {/* ── History ── */}
             {history.length > 0 && (
               <div className={styles.historyPanel}>
@@ -718,6 +887,7 @@ export default function Generator() {
                   <span className={styles.previewTitle}>{t('preview.composition_title')}</span>
                   <span className={styles.previewRes}>{width}×{height}</span>
                   <div className={styles.spacer} />
+                  <button type="button" onClick={()=>setShowSafeArea(!showSafeArea)} className={styles.btnGhostSm} aria-pressed={showSafeArea}>Zonă sigură</button>
                   <button onClick={() => setPreviewExpanded(!previewExpanded)} className={styles.btnIconSm}>
                     <Maximize2 size={14} />
                   </button>
@@ -732,14 +902,15 @@ export default function Generator() {
                   </div>
                 )}
                 <div className={previewExpanded ? styles.playerExpanded : styles.playerBox}>
-                  <hyperframes-player
+                  <div className={styles.safeStage}><hyperframes-player
                     ref={playerRef}
                     src={`${API}/api/video/${videoId}/composition`}
                     controls
                     className={styles.player}
                     style={{ aspectRatio: previewExpanded ? undefined : `${width}/${height}` }}
-                  />
+                  />{showSafeArea && <div className={styles.safeOverlay} aria-label="Ghid zonă sigură"/>}</div>
                 </div>
+                {showSafeArea && safeWarning && <p className={styles.safeWarning} role="status">Textul vizibil depășește ghidul de zonă sigură și poate fi acoperit sau decupat.</p>}
               </div>
             )}
 
@@ -755,13 +926,14 @@ export default function Generator() {
             {/* ── MP4 Preview ── */}
             {mode === 'preview' && videoId && (
               <div className={styles.previewCard}>
+                <div className={styles.previewHeader}><span className={styles.previewTitle}>Previzualizare MP4</span><div className={styles.spacer}/><button type="button" onClick={()=>setShowSafeArea(!showSafeArea)} className={styles.btnGhostSm} aria-pressed={showSafeArea}>Zonă sigură</button></div>
                 {historyStatus && (historyStatus.tts_text || historyStatus.tts_voice) && (
                   <div className={styles.metaBar}>
                     {historyStatus.tts_text && <span><b>{t('preview.narration')}:</b> {historyStatus.tts_text}</span>}
                     {historyStatus.tts_voice && <span><b>{t('preview.voice')}:</b> {historyStatus.tts_voice}</span>}
                   </div>
                 )}
-                <video ref={previewRef} className={styles.video}
+                <div className={styles.safeStage}><video ref={previewRef} className={styles.video}
                   style={{ aspectRatio: `${width}/${height}` }}
                   onTimeUpdate={handleVideoTimeUpdate}
                   onLoadedMetadata={handleVideoLoadedMetadata}
@@ -769,7 +941,7 @@ export default function Generator() {
                   onPause={() => setVideoPlaying(false)}
                 >
                   <source src={`${API}/api/video/${videoId}/download`} type="video/mp4" />
-                </video>
+                </video>{showSafeArea && <div className={styles.safeOverlay} aria-label="Ghid zonă sigură"/>}</div>
                 <div className={styles.videoControls}>
                   <button onClick={handleVideoPlayPause} className={styles.videoCtrlBtn} aria-label={videoPlaying ? t('actions.pause') : t('actions.play')}>
                     {videoPlaying ? <Pause size={18} /> : <Play size={18} />}

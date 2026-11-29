@@ -6,7 +6,7 @@ COPY client/ ./client/
 RUN cd client && npm run build
 
 FROM node:22-alpine
-RUN apk add --no-cache ffmpeg python3 make g++ chromium gcompat font-noto-emoji procps curl unzip
+RUN apk add --no-cache util-linux ffmpeg python3 make g++ chromium gcompat font-noto-emoji procps curl unzip
 # HyperFrames frame capture needs chrome-headless-shell (full chromium stalls:
 # "BeginFrame did not run"). Fetch it explicitly over IPv4 — the host's IPv6
 # path to storage.googleapis.com is rejected with 403 and Coolify builds with
@@ -25,7 +25,9 @@ WORKDIR /app
 COPY server/package.json server/package-lock.json* ./server/
 RUN cd server && npm ci --omit=dev
 COPY server/ ./server/
+COPY scripts/align-narration.py ./scripts/align-narration.py
+COPY scripts/cleanup.js ./scripts/cleanup.js
 COPY --from=builder /app/client/dist ./client/dist
 RUN mkdir -p /app/server/data /app/server/renders
-EXPOSE 3007
-CMD ["node", "server/src/index.js"]
+EXPOSE 3017
+CMD ["node", "server/src/bootstrap.js"]

@@ -11,6 +11,7 @@ services:
       - PEXELS_API_KEY=${PEXELS_API_KEY}
       - NODE_ENV=production
       - CHROME_HEADLESS_SHELL_PATH=/usr/local/bin/chrome-headless-shell
+      - WHISPERX_URL=http://alignment:8080
       - TTS_SERVICE_ACCOUNT=/app/keys/service-account.json
       - GCLOUD_PROJECT=gen-lang-client-0575393893
     volumes:
@@ -19,12 +20,27 @@ services:
       - /home/canti/.hermes/keys/gen-lang-client-0575393893-f5b1745ff2ff.json:/app/keys/service-account.json:ro
     networks:
       - caddy-net
+      - alignment-net
+    depends_on:
+      - alignment
+
+  alignment:
+    build:
+      context: .
+      dockerfile: alignment/Dockerfile
+    restart: unless-stopped
+    volumes:
+      - www2video-models:/models
+    networks:
+      - alignment-net
 
 volumes:
   www2video-data:
   www2video-renders:
+  www2video-models:
 
 networks:
+  alignment-net:
   caddy-net:
     external: true
     name: caddy-net

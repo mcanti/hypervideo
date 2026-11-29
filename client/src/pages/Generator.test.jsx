@@ -38,7 +38,7 @@ describe('Generator Component', () => {
   it('renders the header with app title', () => {
     renderWithI18n(<Generator />);
     expect(screen.getByText('www2video')).toBeInTheDocument();
-    expect(screen.getByText('Generator video AI')).toBeInTheDocument();
+    expect(screen.getByText('Studio HyperFrames')).toBeInTheDocument();
   });
 
   it('renders the settings toggle button', () => {

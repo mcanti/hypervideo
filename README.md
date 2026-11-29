@@ -1,6 +1,8 @@
-# www2video — AI-Powered Web-to-Video Generator
+# www2video — HyperFrames Video Studio
 
-Convert websites and prompts into animated MP4 videos with AI narration and subtitles.
+Create animated HyperFrames compositions from briefs, project media and websites, preview them, then render MP4. AI assists with the brief and composition; video is rendered by HyperFrames.
+
+Projects retain briefs, settings, media and version history. Upload images, video or audio, or import public direct media links; use `@` in the brief to reference an asset. Select a version to adjust its composition, edit narration and subtitles, compare versions, or export a project package. Existing history can be imported from the project sidebar.
 
 ## Architecture
 
@@ -40,6 +42,7 @@ www2video/
 |---|---|---|
 | Node.js | 22.x | Required for native ESM support |
 | npm | 10.x | |
+| util-linux `flock` | — | Required for safe shared database access; installed in the Docker image |
 | Docker | 24+ | For production deployment |
 | Gemini API Key | — | Get at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
 | Google Cloud Service Account | — | For Vertex AI TTS (text-to-speech) |
@@ -51,10 +54,11 @@ www2video/
 git clone <repo-url> && cd www2video
 
 # 2. Set up environment
-cp .env.example .env
+[ -f .env ] || cp .env.example .env
 # Edit .env with your GEMINI_API_KEY and TTS settings
 
 # 3. Install dependencies
+npm ci
 cd server && npm ci && cd ..
 cd client && npm ci && cd ..
 
@@ -63,6 +67,22 @@ npm run dev
 # Client: http://localhost:5173
 # Server: http://localhost:3017
 ```
+
+## Docker pentru dezvoltare locală
+
+Acest fișier pornește separat API-ul cu `node --watch`, interfața Vite cu HMR și serviciul local WhisperX. Nu necesită rețeaua externă sau căile de pe serverul de producție.
+
+```bash
+[ -f .env ] || cp .env.example .env
+# Completează GEMINI_API_KEY în .env pentru asistent și generarea compozițiilor.
+docker compose -f docker-compose.dev.yml up --build
+```
+
+Deschide `http://localhost:5173`; API-ul este disponibil și direct la `http://localhost:3017`. Porturile gazdei se pot schimba cu `DEV_CLIENT_PORT` și `DEV_API_PORT` în `.env`. Vite trimite cererile `/api` către containerul API. Modificările din `client/src` și `server/src` sunt preluate automat; după modificarea dependențelor sau a fișierelor Docker, reconstruiește cu `up --build`. `CHOKIDAR_USEPOLLING` este activ implicit pentru fișierele montate și poate fi setat la `false` în `.env` dacă nu este necesar.
+
+Nararea vocală prin Vertex AI este opțională la pornire: pentru a o folosi, pune fișierul de service account în `./keys/service-account.json` și configurează `GCLOUD_PROJECT` în `.env`. Directorul `./keys` este creat dacă lipsește și este ignorat de Git; poți folosi alt director cu `DEV_KEYS_DIR`. Fără chei, aplicația pornește, dar funcțiile care au nevoie de serviciile respective nu vor fi disponibile. Prima aliniere WhisperX descarcă modelul necesar și poate dura mai mult.
+
+Datele proiectelor, randările și modelele sunt păstrate în volumele separate ale proiectului `www2video-dev`. `docker compose -f docker-compose.dev.yml down` oprește containerele și păstrează volumele; nu folosi `down -v` dacă dorești să păstrezi datele.
 
 ## Production Deployment (Docker)
 
@@ -86,6 +106,7 @@ curl http://localhost:3017/health
 | `CHROME_HEADLESS_SHELL_PATH` | `/usr/local/bin/chrome-headless-shell` | Chrome binary for website scraping |
 | `DB_PATH` | `/app/server/data/www2video.db` | SQLite database path |
 | `PROJECTS_DIR` | `/app/server/data/projects` | Composition workspace directory |
+| `STUDIO_DIR` | `/app/server/data/studio` | Persistent projects, asset snapshots and version workspaces |
 | `RENDERS_DIR` | `/app/server/renders` | MP4 render output directory |
 | `LOG_LEVEL` | `info` | pino log level: trace, debug, info, warn, error, fatal |
 | `MAX_CONCURRENT_GENERATIONS` | `3` | Max concurrent video generations |
@@ -108,13 +129,20 @@ Start video generation from a prompt.
     "useAudio": true,
     "audioPrompt": "Narration text...",
     "voiceName": "Kore",
-    "useSubtitles": true,
     "useWebsite": true,
     "sourceUrl": "https://example.com"
   }
 }
 ```
-→ `202` with `videoId`, `status: "generating"`
+Add `projectId` and `assetIds` in `options` to create a project version. → `202` with `videoId`, `versionId`, `status: "generating"`.
+
+### Project and version APIs
+
+- `GET/POST /api/projects`, `GET/PATCH /api/projects/:id`: manage projects and saved briefs.
+- `POST /api/projects/:id/assets/upload` accepts binary media as `application/octet-stream` with `?name=...`; `POST /api/projects/:id/assets/import` accepts a public direct URL.
+- `POST /api/video/:id/adjust` takes `projectId`, `parentVersionId`, `instruction` and optional `assetIds`; it creates a separate child version.
+- `GET /api/projects/:id/export` downloads a `.www2video` package; `POST /api/projects/import` accepts it as `application/vnd.www2video.project+json`. The decoded file limit is 100 MiB.
+- `POST /api/projects/import-legacy` copies available old history into a dedicated project and reports skipped entries.
 
 ### GET `/api/video/:id/status`
 Poll generation progress.
@@ -142,6 +170,8 @@ Health check.
 ## Maintenance
 
 ### Auto-cleanup
+The server and cleanup share OS-held `flock` leases on `<DB_PATH>.lock` and `<STUDIO_DIR>/studio.json.lock`. Cleanup holds the studio lease while reading protected versions and acquiring the database lease, so an import cannot race the protected-ID snapshot. Keep both lock files in place and use a filesystem that supports advisory locks. Locks are released automatically if a process exits; local installations need `flock` and `sh` on `PATH`. Do not run older cleanup scripts or external writers against a live database.
+
 ```bash
 # Run manually
 node scripts/cleanup.js
@@ -157,13 +187,13 @@ TTS audio is cached by MD5(text + voice) on disk and in the `tts_cache` SQLite t
 
 ```bash
 # Backend unit tests
-cd server && npm test       # 27 tests
+cd server && npm test
 
 # Backend integration tests
-cd server && npm test -- src/routes/video.test.js  # 4 tests
+cd server && npm test -- src/routes/video.test.js
 
 # Frontend tests
-cd client && npm test       # 9 tests
+cd client && npm test
 
 # Watch mode
 cd server && npm run test:watch
@@ -176,7 +206,7 @@ cd client && npm run test:watch
 - **sql.js** (SQLite in WASM): Zero-install embedded database, no external DB server needed
 - **HyperFrames**: HTML-based video composition with GSAP animations, rendered to MP4 via Chrome headless
 - **Gemini 3.5 Flash**: Powers both composition generation and TTS narration
-- **Per-sentence subtitles**: Injected as HTML overlays with GSAP opacity animation, timed proportionally to audio
+- **Editable subtitles**: Word alignment and manual timing corrections, with SRT/WebVTT export
 - **Rate limiting**: Max 3 concurrent generations, queue depth 10, returns 429 when full
 
 ## Known Limitations
@@ -184,4 +214,26 @@ cd client && npm run test:watch
 - No horizontal/vertical format detection for Reels vs landscape
 - TTS caching requires DB migration for existing instances
 - Chrome headless required for website scraping (not available in all environments)
-- No video upload or custom asset injection
+
+## Narare și subtitrări pe versiuni
+
+Editorul de narare folosește înregistrarea originală, un timeline nedistructiv de fragmente și pauze, și compilează o copie WAV cu FFmpeg. Aplicarea modificărilor creează o versiune copil; versiunea părinte și fișierul original nu sunt modificate. Subtitrările salvate pot fi exportate ca SRT sau WebVTT. Generarea inițială nu mai estimează sincronizarea din lungimea textului: după generarea audio, deschide editorul și aliniază sau introdu manual timpii. Dacă versiunea nu are narare separată, poți adăuga subtitrări manual fără modificarea sunetului video; pentru aliniere automată este necesară o sursă audio separată.
+
+În editor poți ancora marginile scenelor la începutul sau sfârșitul unui cuvânt. Când un cuvânt este eliminat, ancora păstrează ultimul timp și cere confirmare. Ajustarea automată mută doar tween-urile GSAP directe asociate exclusiv scenei; verifică manual animațiile imbricate, mixte sau neidentificabile în previzualizare.
+
+Docker Compose construiește și pornește automat un serviciu intern `alignment`, separat de imaginea Alpine, cu WhisperX 3.4.2 și PyTorch CPU. Nu expune un port extern; aplicația îi trimite audio-ul și transcriptul. Modelele descărcate sunt păstrate în volumul `www2video-models`. Prima cerere pentru o limbă necesită conexiune la internet, descărcarea modelului și mai mult timp; pentru română WhisperX folosește implicit `gigant/romanian-wav2vec2`. Pregătește câțiva GB de spațiu și RAM pentru model și inferența CPU; înregistrările lungi pot necesita mai multă memorie și timp. O singură aliniere este procesată la un moment dat. Dacă serviciul sau modelul nu este disponibil, endpointul returnează eroare 503 și nu inventează timpi; subtitrările pot fi introduse manual.
+
+Pentru dezvoltare, poți porni același worker separat:
+
+```bash
+docker build -f alignment/Dockerfile -t www2video-alignment .
+docker run --rm -p 127.0.0.1:8080:8080 -v www2video-models:/models www2video-alignment
+# în mediul serverului Node:
+export WHISPERX_URL=http://127.0.0.1:8080
+```
+
+Alternativ, pe Linux glibc, instalează WhisperX și FFmpeg într-un mediu Python separat, setează `WHISPERX_PYTHON` la executabilul acelui mediu și lasă `WHISPERX_URL` neconfigurat. `WHISPERX_URL` are prioritate dacă ambele sunt configurate. Cererile către worker au un timeout de 10 minute și acceptă maximum 100 MiB audio.
+
+API-ul de editare este disponibil la `/api/narration/:projectId/:versionId`: `GET` încarcă sursa și editările salvate, `POST /align` aliniază transcriptul (poate primi `clips` pentru timpii actuali), iar `POST /apply` creează o versiune copil cu audio și subtitrări. `GET /subtitles.srt` și `GET /subtitles.vtt` descarcă subtitrările salvate. Pentru o sursă audio din biblioteca proiectului, folosește `sourceAssetId` în request sau query string.
+
+În editor, începutul sau sfârșitul unei scene poate fi ancorat la o margine a unui cuvânt aliniat, inclusiv la o anumită apariție a lui într-un audio montat. După o tăietură, ancorele lipsă păstrează ultimul timp cunoscut și cer confirmare. Mutarea începutului unei scene deplasează tween-urile GSAP directe care țintesc exclusiv elemente din acea scenă; timeline-urile imbricate, animațiile cu ținte mixte și cele fără ținte DOM identificabile rămân nemodificate. Editorul cere confirmare și verificare manuală în previzualizare pentru aceste situații. Ancorarea creează întotdeauna o versiune copil.

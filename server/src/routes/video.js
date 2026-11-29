@@ -1,71 +1,23 @@
 import { Router } from 'express';
-import { createEngine } from '../services/hyperframes.js';
+import { createEngine, HyperFramesEngine } from '../services/hyperframes.js';
+import { normalizeCompositionDuration, readCompositionDuration } from '../services/composition-duration.js';
 import { composeFromPrompt, extractDesignTokens, generateTTS, generateSubtitles } from '../services/composer.js';
 import { fetchRenderedDOM, extractBrandTokens } from '../services/website-scraper.js';
-import { getCachedTTS, cacheTTS, initTTSCacheTable } from '../services/tts-cache.js';
-import { rateLimitGenerate } from '../middleware/rateLimit.js';
+import { getCachedTTS, cacheTTS } from '../services/tts-cache.js';
+import { rateLimitGenerate, acquireSlot, finishGeneration } from '../middleware/rateLimit.js';
 import { getEnabledProviders, searchStockVideos, searchAllProviders } from '../services/stock-video.js';
 import path from 'path';
 import fs from 'fs/promises';
 import { existsSync, openSync, readSync, closeSync } from 'fs';
-import initSqlJs from 'sql.js';
+import { getDb, saveAndClose } from '../services/video-db.js';
+import { GoogleGenerativeAI } from '@google/generative-ai';
+import { createPipelineVersion, getPipelineVersion, discardPipelineVersion, materializeVersionAssets, resolveMentions } from '../services/version-pipeline.js';
+import { projectDir, studioRead, studioRoot } from '../services/studio-store.js';
+import { adjustComposition } from '../services/composition-adjust.js';
 
 const router = Router();
 
-const DB_PATH = process.env.DB_PATH || path.resolve('/app/server/data', 'www2video.db');
 const PROJECTS_DIR = process.env.PROJECTS_DIR || path.resolve('/app/server/data', 'projects');
-
-let _SQL = null;
-async function getSQL() {
-  if (!_SQL) _SQL = await initSqlJs();
-  return _SQL;
-}
-
-async function getDb() {
-  const SQL = await getSQL();
-  let db;
-  try {
-    const buf = await fs.readFile(DB_PATH);
-    db = new SQL.Database(buf);
-  } catch {
-    db = new SQL.Database();
-  }
-  db.run(`CREATE TABLE IF NOT EXISTS videos (
-    id TEXT PRIMARY KEY,
-    prompt TEXT NOT NULL,
-    status TEXT DEFAULT 'generating',
-    progress TEXT DEFAULT '{}',
-    quality TEXT DEFAULT 'draft',
-    composition_path TEXT,
-    render_path TEXT,
-    tts_path TEXT,
-    image_paths TEXT,
-    source_url TEXT,
-    brand_colors TEXT,
-    error TEXT,
-    created_at TEXT DEFAULT (datetime('now')),
-    updated_at TEXT DEFAULT (datetime('now'))
-  )`);
-  // Ensure progress column exists for older DBs
-  try { db.run("ALTER TABLE videos ADD COLUMN progress TEXT DEFAULT '{}'"); } catch {}
-  try { db.run("ALTER TABLE videos ADD COLUMN debug_info TEXT DEFAULT '{}'"); } catch {}
-  try { db.run("ALTER TABLE videos ADD COLUMN tts_text TEXT DEFAULT ''"); } catch {}
-  try { db.run("ALTER TABLE videos ADD COLUMN tts_voice TEXT DEFAULT 'Kore'"); } catch {}
-  try { db.run("ALTER TABLE videos ADD COLUMN logo_path TEXT DEFAULT ''"); } catch {}
-  initTTSCacheTable(db);
-  return db;
-}
-
-async function saveAndClose(db) {
-  const data = db.export();
-  const buffer = Buffer.from(data);
-  await fs.mkdir(path.dirname(DB_PATH), { recursive: true });
-  // Atomic write: write to temp file, then rename
-  const tmpPath = DB_PATH + '.tmp.' + Date.now();
-  await fs.writeFile(tmpPath, buffer);
-  await fs.rename(tmpPath, DB_PATH);
-  db.close();
-}
 
 function queryOne(db, sql, params = []) {
   const stmt = db.prepare(sql);
@@ -83,6 +35,27 @@ async function updateProgress(videoId, step, message, pct) {
     db.run('UPDATE videos SET progress = ?, updated_at = datetime(\'now\') WHERE id = ?', [progress, videoId]);
     await saveAndClose(db);
   } catch {}
+}
+
+// Keep the reservation for the entire background operation, not merely for the
+// HTTP request that starts it. Queued jobs retain their durable video record.
+async function runQueued(videoId, operation) {
+  const markFailed = async err => {
+    try {
+      const db = await getDb();
+      db.run("UPDATE videos SET status = 'failed', error = ?, progress = ?, updated_at = datetime('now') WHERE id = ?", [err.message, JSON.stringify({step:'failed',message:err.message,pct:0}), videoId]);
+      await saveAndClose(db);
+    } catch (dbError) { console.error('[queue] Unable to mark failed job:', dbError.message); }
+  };
+  try {
+    await acquireSlot();
+  } catch (err) {
+    await markFailed(err);
+    return;
+  }
+  try { await operation(); }
+  catch (err) { await markFailed(err); }
+  finally { finishGeneration(); }
 }
 
 async function updateDebug(videoId, info) {
@@ -127,14 +100,50 @@ function getWavDuration(wavPath) {
 }
 
 // POST /api/video/generate
+router.post('/prompt-assist', async (req, res) => {
+  const { prompt, audience = '', style = '', goal = '', duration = 10, language = 'ro' } = req.body || {};
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) {
+    return res.status(400).json({ error: 'A prompt of up to 12000 characters is required.' });
+  }
+  if (!process.env.GEMINI_API_KEY) return res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
+  try {
+    const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: 'gemini-3.5-flash' });
+    const result = await model.generateContent(`You are a video creative director. Rewrite the user's idea into a clear, actionable brief for an animated video composition. Preserve their intent and language, avoid inventing factual claims, and specify visual direction, scene progression, on-screen text, motion and ending. Preserve every asset reference of the form @[name](id) exactly as written, including its ID. Return only the improved brief, no markdown fences.\nLanguage: ${language === 'en' ? 'English' : 'Romanian'}\nDuration: ${Math.min(120, Math.max(1, Number(duration) || 10))} seconds\nAudience: ${String(audience).slice(0, 500)}\nVisual style: ${String(style).slice(0, 500)}\nGoal: ${String(goal).slice(0, 500)}\nIdea: ${prompt}`);
+    const suggestion = result.response.text().trim();
+    const mentions = [...prompt.matchAll(/@\[[^\]]+\]\([0-9a-f-]{36}\)/gi)].map(match => match[0]);
+    if (mentions.some(mention => !suggestion.includes(mention))) return res.status(502).json({ error: 'The assistant changed a media reference. Please try again.' });
+    res.json({ prompt: suggestion });
+  } catch (err) {
+    console.error('[prompt-assist]', err.message);
+    res.status(502).json({ error: 'Prompt assistant is unavailable. Please try again.' });
+  }
+});
+
+router.post('/storyboard', async (req, res) => {
+  const { prompt, duration = 10 } = req.body || {};
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) return res.status(400).json({error:'A valid brief is required.'});
+  if (!process.env.GEMINI_API_KEY) return res.status(503).json({error:'GEMINI_API_KEY is not configured.'});
+  try {
+    const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({model:'gemini-3.5-flash'});
+    const result = await model.generateContent(`Create a concise storyboard for a ${Math.min(120,Math.max(1,Number(duration)||10))}-second HyperFrames composition from this brief. Preserve any asset mentions @[name](id) exactly. Return JSON only: an array of 1 to 8 objects with "title", "description", and "duration" in seconds. Use the language of the brief. The durations should add up to the total. Brief:\n${prompt}`);
+    const raw = result.response.text().trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || !parsed.length || parsed.length > 8 || parsed.some(scene => typeof scene.title !== 'string' || typeof scene.description !== 'string' || !Number.isFinite(Number(scene.duration)) || Number(scene.duration) <= 0)) throw new Error('Invalid storyboard');
+    res.json({scenes:parsed.map(scene => ({title:scene.title.slice(0,200),description:scene.description.slice(0,2000),duration:Number(scene.duration)}))});
+  } catch (err) { console.error('[storyboard]',err.message); res.status(502).json({error:'Storyboard unavailable. Please try again.'}); }
+});
+
 router.post('/generate', rateLimitGenerate, async (req, res) => {
+  let pendingVersion = null;
   try {
     const { prompt, options = {} } = req.body;
-    if (!prompt || !prompt.trim()) {
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000 || !options || typeof options !== 'object' || Array.isArray(options)) {
       return res.status(400).json({ error: 'Prompt is required' });
     }
+    if (options.mediaUrls !== undefined && (!Array.isArray(options.mediaUrls) || options.mediaUrls.length > 10 || options.mediaUrls.some(value => {
+      try { return typeof value !== 'string' || value.length > 2048 || !['http:', 'https:'].includes(new URL(value).protocol); } catch { return true; }
+    }))) return res.status(400).json({ error: 'mediaUrls must contain at most 10 valid HTTP(S) URLs.' });
 
-    const db = await getDb();
     const videoId = crypto.randomUUID();
     const quality = options.quality || 'draft';
     const duration = Math.min(Math.max(parseInt(options.duration) || 10, 1), 120);
@@ -143,6 +152,15 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
     const initialProgress = JSON.stringify({ step: 'queued', message: 'In queue...', pct: 0 });
 
     const voiceName = options.voiceName || 'Kore';
+    let version = null;
+    if (options.projectId) {
+      version = await createPipelineVersion({ projectId: options.projectId, videoId, prompt, settings: { ...options, duration }, assetIds: options.assetIds || [] });
+      pendingVersion = version;
+    } else if (options.assetIds?.length) {
+      return res.status(400).json({ error: 'A project is required for assets.' });
+    }
+
+    const db = await getDb();
 
     if (sourceUrl) {
       db.run(`INSERT INTO videos (id, prompt, quality, status, source_url, progress, tts_voice) VALUES (?, ?, ?, 'generating', ?, ?, ?)`,
@@ -152,26 +170,88 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
         [videoId, prompt, quality, initialProgress, voiceName]);
     }
     await saveAndClose(db);
+    pendingVersion = null;
 
-    generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, tts_voice: voiceName });
+    void runQueued(videoId, () => generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, tts_voice: voiceName, version }));
 
     res.status(202).json({
       videoId,
+      ...(version ? { versionId: version.id } : {}),
       status: 'generating',
       progress: { step: 'queued', message: 'In queue...', pct: 0 },
     });
   } catch (err) {
+    if (pendingVersion) await discardPipelineVersion(pendingVersion).catch(() => {});
     console.error('[generate] error:', err);
-    res.status(500).json({ error: err.message });
+    res.status(err.status || 500).json({ error: err.message });
   }
 });
+
+// Adjust creates a new version and workspace; the parent composition is never changed.
+router.post('/:id/adjust', rateLimitGenerate, async (req, res) => {
+  let pendingVersion = null;
+  try {
+    const { projectId, parentVersionId, instruction, assetIds = [] } = req.body || {};
+    if (typeof instruction !== 'string' || !instruction.trim() || instruction.length > 100000) return res.status(400).json({ error: 'An adjustment instruction is required.' });
+    const parentVersion = await getPipelineVersion(projectId, parentVersionId);
+    if (!parentVersion || parentVersion.videoId !== req.params.id) return res.status(404).json({ error: 'Parent version not found.' });
+    const db = await getDb();
+    const parent = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
+    db.close();
+    if (!parent || !['ready', 'composition_ready'].includes(parent.status) || !parent.composition_path) return res.status(409).json({ error: 'Parent composition is not ready.' });
+    try { await fs.access(path.join(parent.composition_path, 'index.html')); }
+    catch { return res.status(409).json({ error: 'Parent composition is missing.' }); }
+    const videoId = crypto.randomUUID();
+    const version = await createPipelineVersion({ projectId, videoId, parentId: parentVersionId, prompt: parentVersion.prompt, instruction: instruction.trim(), settings: parentVersion.settings, assetIds });
+    pendingVersion = version;
+    const childDb = await getDb();
+    const initialProgress = JSON.stringify({ step:'queued', message:'In queue...', pct:0 });
+    childDb.run(`INSERT INTO videos (id, prompt, quality, status, source_url, progress, tts_text, tts_voice) VALUES (?, ?, ?, 'generating', ?, ?, ?, ?)`, [videoId, parentVersion.prompt, parent.quality || 'draft', parent.source_url || '', initialProgress, parent.tts_text || '', parent.tts_voice || 'Kore']);
+    await saveAndClose(childDb);
+    pendingVersion = null;
+    void runQueued(videoId, () => adjustInBackground(videoId, parent, parentVersion, version));
+    res.status(202).json({ videoId, versionId:version.id, status:'generating', progress:{ step:'queued', message:'In queue...', pct:0 } });
+  } catch (err) {
+    if (pendingVersion) await discardPipelineVersion(pendingVersion).catch(() => {});
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+
+async function adjustInBackground(videoId, parent, parentVersion, version) {
+  const workDir = path.join(projectDir(version.projectId), 'versions', version.id, 'composition');
+  try {
+    await updateProgress(videoId, 'initializing', 'Se pregătește o versiune nouă...', 5);
+    await fs.mkdir(path.dirname(workDir), {recursive:true});
+    await fs.cp(parent.composition_path, workDir, {recursive:true, errorOnExist:true});
+    const assets = await materializeVersionAssets(version, workDir);
+    const original = await fs.readFile(path.join(workDir, 'index.html'), 'utf8');
+    await updateProgress(videoId, 'generating_composition', 'Se aplică ajustarea...', 15);
+    const revised = await adjustComposition({ html: original, prompt: resolveMentions(parentVersion.prompt, assets), instruction: resolveMentions(version.instruction, assets), assets });
+    await fs.writeFile(path.join(workDir, 'index.html'), normalizeCompositionDuration(revised, undefined, readCompositionDuration(original)), 'utf8');
+    const engine = new HyperFramesEngine(workDir);
+    const lint = await engine.lint();
+    await updateDebug(videoId, { lint, parentVideoId:parent.id, parentVersionId:parentVersion.id });
+    const db = await getDb();
+    const progress = JSON.stringify({ step:'composition_ready', message:'Versiune pregătită pentru previzualizare', pct:45 });
+    const parentTts = parent.tts_path ? path.relative(parent.composition_path, parent.tts_path) : null;
+    const ttsPath = parentTts && !parentTts.startsWith('..') && !path.isAbsolute(parentTts) ? path.join(workDir, parentTts) : null;
+    db.run("UPDATE videos SET status = 'composition_ready', composition_path = ?, tts_path = ?, progress = ?, updated_at = datetime('now') WHERE id = ?", [workDir, ttsPath, progress, videoId]);
+    await saveAndClose(db);
+  } catch (err) {
+    try {
+      const db = await getDb();
+      db.run("UPDATE videos SET status = 'failed', error = ?, progress = ?, updated_at = datetime('now') WHERE id = ?", [err.message, JSON.stringify({step:'failed', message:err.message, pct:0}), videoId]);
+      await saveAndClose(db);
+    } catch {}
+  }
+}
 
 // GET /api/video/:id/status
 router.get('/:id/status', async (req, res) => {
   try {
     const db = await getDb();
     const video = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
-    await saveAndClose(db);
+    db.close();
 
     if (!video) {
       return res.status(404).json({ error: 'Video not found' });
@@ -210,7 +290,7 @@ router.get('/:id/preview', async (req, res) => {
   try {
     const db = await getDb();
     const video = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
-    await saveAndClose(db);
+    db.close();
 
     if (!video) return res.status(404).json({ error: 'Not found' });
     if (video.status !== 'composition_ready' && video.status !== 'ready') {
@@ -219,32 +299,35 @@ router.get('/:id/preview', async (req, res) => {
     if (!video.composition_path) return res.status(400).json({ error: 'No composition path' });
 
     const htmlPath = path.join(video.composition_path, 'index.html');
-    let html = await fs.readFile(htmlPath, 'utf-8');
+    let html = normalizeCompositionDuration(await fs.readFile(htmlPath, 'utf-8'));
 
     // Inject preview player script to auto-play the GSAP timeline
     const previewScript = `
 <script>
 (function() {
-  // Auto-play the GSAP timeline for preview
+  // The root's declared duration is authoritative even when the GSAP
+  // timeline contains an animation that runs longer than the video.
   var checkTimeline = setInterval(function() {
-    if (window.__timelines && window.__timelines["main"]) {
+    var root = document.querySelector('[data-composition-id]');
+    var id = root && root.getAttribute('data-composition-id');
+    if (id && window.__timelines && window.__timelines[id]) {
       clearInterval(checkTimeline);
-      var tl = window.__timelines["main"];
+      var tl = window.__timelines[id];
+      var duration = Number(root.getAttribute('data-duration'));
+      var restarting = false;
+      tl.eventCallback('onUpdate', function() {
+        if (!restarting && duration > 0 && this.time() >= duration && this.duration() > duration) {
+          restarting = true;
+          this.restart();
+          restarting = false;
+        }
+      });
       tl.play();
-      // Loop the timeline
       tl.eventCallback("onComplete", function() {
         this.restart();
       });
     }
   }, 100);
-  // Fallback: try after DOM ready
-  document.addEventListener('DOMContentLoaded', function() {
-    setTimeout(function() {
-      if (window.__timelines && window.__timelines["main"]) {
-        window.__timelines["main"].play();
-      }
-    }, 500);
-  });
 })();
 </script>
 </body>`;
@@ -264,7 +347,7 @@ router.get('/:id/composition', async (req, res) => {
   try {
     const db = await getDb();
     const video = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
-    await saveAndClose(db);
+    db.close();
 
     if (!video) return res.status(404).json({ error: 'Not found' });
     if (video.status !== 'composition_ready' && video.status !== 'ready') {
@@ -273,7 +356,7 @@ router.get('/:id/composition', async (req, res) => {
     if (!video.composition_path) return res.status(400).json({ error: 'No composition path' });
 
     const htmlPath = path.join(video.composition_path, 'index.html');
-    const html = await fs.readFile(htmlPath, 'utf-8');
+    const html = normalizeCompositionDuration(await fs.readFile(htmlPath, 'utf-8'));
 
     res.set('Content-Type', 'text/html');
     res.send(html);
@@ -282,20 +365,21 @@ router.get('/:id/composition', async (req, res) => {
   }
 });
 
-// GET /api/video/:id/assets/:file — serve project files (logo, favicon, etc.)
-router.get('/:id/assets/:file', async (req, res) => {
+// Serve only known media directories within the immutable composition workspace.
+router.get('/:id/:folder/:file', async (req, res, next) => {
   try {
+    if (!['assets', 'media', 'audio', 'stock'].includes(req.params.folder)) return next();
     const db = await getDb();
     const video = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
-    await saveAndClose(db);
+    db.close();
 
     if (!video || !video.composition_path) {
       return res.status(404).json({ error: 'Not found' });
     }
 
-    const filePath = path.resolve(video.composition_path, req.params.file);
-    // Prevent path traversal
-    if (!filePath.startsWith(path.resolve(video.composition_path))) {
+    const folderPath = path.resolve(video.composition_path, req.params.folder);
+    const filePath = path.resolve(folderPath, req.params.file);
+    if (!filePath.startsWith(folderPath + path.sep)) {
       return res.status(403).json({ error: 'Forbidden' });
     }
 
@@ -313,22 +397,19 @@ router.post('/:id/render', async (req, res) => {
   try {
     const db = await getDb();
     const video = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
-    await saveAndClose(db);
-
-    if (!video) return res.status(404).json({ error: 'Not found' });
+    if (!video) { db.close(); return res.status(404).json({ error: 'Not found' }); }
     if (video.status !== 'composition_ready') {
+      db.close();
       return res.status(400).json({ error: `Cannot render: current status is '${video.status}'. Expected 'composition_ready'.` });
     }
-    if (!video.composition_path) return res.status(400).json({ error: 'No composition path' });
+    if (!video.composition_path) { db.close(); return res.status(400).json({ error: 'No composition path' }); }
 
     const renderProgress = JSON.stringify({ step: 'rendering_video', message: '🎬 Se generează videoclipul...', pct: 50 });
 
-    // Mark as rendering immediately
-    {
-      const db2 = await getDb();
-      db2.run("UPDATE videos SET status = 'rendering', progress = ?, updated_at = datetime('now') WHERE id = ?", [renderProgress, video.id]);
-      await saveAndClose(db2);
-    }
+    // The status check and transition share one database lease, so two render
+    // requests cannot both start work for the same composition.
+    db.run("UPDATE videos SET status = 'rendering', progress = ?, updated_at = datetime('now') WHERE id = ?", [renderProgress, video.id]);
+    await saveAndClose(db);
 
     // Start render in background
     renderInBackground(video.id, video.composition_path, video.quality || 'draft');
@@ -356,6 +437,11 @@ async function renderInBackground(videoId, compositionPath, quality) {
 
     await updateProgress(videoId, 'finalizing', '📦 Se finalizează...', 95);
 
+    let renderPath = renderResult.outputPath;
+    if (renderResult.ok && path.resolve(compositionPath).startsWith(studioRoot() + path.sep)) {
+      renderPath = path.join(path.dirname(compositionPath), 'render.mp4');
+      await fs.copyFile(renderResult.outputPath, renderPath);
+    }
     const db = await getDb();
     if (renderResult.ok) {
       let debugMerged = {};
@@ -365,12 +451,12 @@ async function renderInBackground(videoId, compositionPath, quality) {
         if (s2.step()) debugMerged = JSON.parse(s2.getAsObject().debug_info || '{}');
         s2.free();
       } catch {}
-      debugMerged.render = { ok: true, path: renderResult.outputPath };
+      debugMerged.render = { ok: true, path: renderPath };
       debugMerged._updated = new Date().toISOString();
       db.run('UPDATE videos SET debug_info = ? WHERE id = ?', [JSON.stringify(debugMerged), videoId]);
       const doneProgress = JSON.stringify({ step: 'ready', message: '✅ Video gata!', pct: 100 });
       db.run(`UPDATE videos SET status = 'ready', render_path = ?, progress = ?, updated_at = datetime('now') WHERE id = ?`,
-        [renderResult.outputPath, doneProgress, videoId]);
+        [renderPath, doneProgress, videoId]);
     } else {
       const failProgress = JSON.stringify({ step: 'failed', message: renderResult.error || 'Render failed', pct: 0 });
       db.run(`UPDATE videos SET status = 'failed', error = ?, progress = ?, updated_at = datetime('now') WHERE id = ?`,
@@ -393,7 +479,7 @@ router.get('/:id/download', async (req, res) => {
   try {
     const db = await getDb();
     const video = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
-    await saveAndClose(db);
+    db.close();
 
     if (!video) return res.status(404).json({ error: 'Not found' });
     if (video.status !== 'ready') return res.status(400).json({ error: 'Video not ready yet' });
@@ -410,6 +496,9 @@ router.get('/:id/download', async (req, res) => {
 // DELETE /api/video/:id
 router.delete('/:id', async (req, res) => {
   try {
+    if (await studioRead(data => data.versions.some(version => version.videoId === req.params.id))) {
+      return res.status(409).json({ error: 'This video belongs to a saved project version.' });
+    }
     const db = await getDb();
     const video = queryOne(db, 'SELECT * FROM videos WHERE id = ?', [req.params.id]);
 
@@ -553,9 +642,12 @@ async function generateInBackground(videoId, prompt, options) {
     }
 
     await updateProgress(videoId, 'initializing', '📁 Se pregătește proiectul...', 5);
-    await fs.mkdir(PROJECTS_DIR, { recursive: true });
+    if (!options.version) await fs.mkdir(PROJECTS_DIR, { recursive: true });
 
-    const { engine, workDir } = await createEngine(PROJECTS_DIR);
+    const workspace = options.version
+      ? (() => { const workDir = path.join(projectDir(options.version.projectId), 'versions', options.version.id, 'composition'); return { workDir, engine: new HyperFramesEngine(workDir) }; })()
+      : await createEngine(PROJECTS_DIR);
+    const { engine, workDir } = workspace;
     await updateProgress(videoId, 'initialized', '📁 Proiect creat', 8);
 
     // Save site logo to disk
@@ -590,6 +682,7 @@ async function generateInBackground(videoId, prompt, options) {
 
     await updateProgress(videoId, 'generating_composition', '🤖 Se generează conținutul video...', 10);
     await engine.init('blank');
+    const projectAssets = options.version ? await materializeVersionAssets(options.version, workDir) : [];
     await updateProgress(videoId, 'composition_ai', '🤖 Conținut generat cu AI', 15);
 
     // ── Stock video search (optional) ──
@@ -599,7 +692,7 @@ async function generateInBackground(videoId, prompt, options) {
       try {
         const { findStockVideos } = await import('../services/stock-video.js');
         const stockDir = path.join(workDir, 'stock');
-        const narrationForTerms = narrationText || audioPrompt || '';
+        const narrationForTerms = audioPrompt || '';
         const result = await findStockVideos(enrichedPrompt, narrationForTerms, {
           maxVideos: 3,
           download: true,
@@ -620,6 +713,10 @@ async function generateInBackground(videoId, prompt, options) {
     }
 
     const compositionOptions = { ...options, duration };
+    if (projectAssets.length) {
+      compositionOptions.projectAssets = projectAssets;
+      enrichedPrompt = resolveMentions(enrichedPrompt, projectAssets);
+    }
     if (brandColors) compositionOptions.brandColors = brandColors;
     if (brandFonts) compositionOptions.brandFonts = brandFonts;
     if (websiteName) compositionOptions.websiteName = websiteName;
@@ -654,7 +751,7 @@ async function generateInBackground(videoId, prompt, options) {
       );
     }
 
-    await engine.writeComposition(injectedHtml);
+    await engine.writeComposition(injectedHtml, { duration });
     await updateProgress(videoId, 'writing_composition', '💾 Se salvează...', 33);
 
     // Generate TTS audio if audioPrompt provided or auto-generate
@@ -753,20 +850,18 @@ Return ONLY the tagged text, no explanations. Total: 40-80 cuvinte, minim 3 prop
         try {
           let compHtml = await fs.readFile(compositionPath, 'utf-8');
           const newDuration = Math.ceil(audioDuration);
-          // Extend root data-duration
-          compHtml = compHtml.replace(
-            /(data-duration=)"(\d+)"/,
-            (match, attr) => `${attr}"${newDuration}"`
-          );
-          // Extend the LAST scene clip's data-duration to absorb the extra time
-          const lastSceneIdx = compHtml.lastIndexOf('class="clip"');
-          if (lastSceneIdx !== -1) {
-            const beforeClip = compHtml.substring(0, lastSceneIdx);
-            const afterClip = compHtml.substring(lastSceneIdx);
-            compHtml = beforeClip + afterClip.replace(
-              /(data-duration=)"(\d+)"/,
-              (match, attr) => `${attr}"${newDuration}"`
-            );
+          // Extend the root and the final scene from its actual start time.
+          const root = compHtml.match(/<div\b(?=[^>]*\bid=["']root["'])[^>]*>/i);
+          if (root) compHtml = compHtml.replace(root[0], root[0].replace(/data-duration=["'][\d.]+["']/i, `data-duration="${newDuration}"`));
+          const scenes = [...compHtml.matchAll(/<section\b(?=[^>]*\bclass=["'][^"']*\bclip\b)[^>]*>/gi)];
+          const lastScene = scenes.at(-1);
+          if (lastScene) {
+            const start = lastScene[0].match(/data-start=["']([\d.]+)["']/i);
+            const length = lastScene[0].match(/data-duration=["']([\d.]+)["']/i);
+            if (start && length) {
+              const extended = Math.max(Number(length[1]), newDuration - Number(start[1]));
+              compHtml = compHtml.slice(0,lastScene.index) + lastScene[0].replace(length[0], `data-duration="${extended}"`) + compHtml.slice(lastScene.index + lastScene[0].length);
+            }
           }
           await fs.writeFile(compositionPath, compHtml);
           console.log(`[generate] Extended composition duration to ${newDuration}s (audio outpaces video by ${(audioDuration - duration).toFixed(1)}s)`);
@@ -777,67 +872,8 @@ Return ONLY the tagged text, no explanations. Total: 40-80 cuvinte, minim 3 prop
       }
     }
 
-    // Generate subtitles as visible text overlays (burned into video frames)
-    if (options.useSubtitles && narrationText.trim()) {
-      try {
-        const sentences = narrationText
-          .split(/(?<=[.!?])\s+/)
-          .map(s => s.trim())
-          .filter(s => s.length > 0);
-
-        const totalChars = sentences.reduce((sum, s) => sum + s.length, 0);
-        let overlaysHtml = '';
-        let gsapAnimations = '';
-        let prevEnd = 0;
-        const timedSentences = []; // { start, end, text }
-
-        sentences.forEach((sentence, i) => {
-          // Proportional timing: longer sentences get more screen time
-          const ratio = totalChars > 0 ? sentence.length / totalChars : 1 / sentences.length;
-          const sentenceDuration = Math.max(audioDuration * ratio, 0.5);
-          const start = prevEnd;
-          const end = Math.min(start + sentenceDuration, audioDuration);
-          prevEnd = end;
-          timedSentences.push({ start, end, text: sentence });
-
-          overlaysHtml += `<div id="sub-${i}" class="sub-overlay" style="position:absolute;bottom:50px;left:50%;transform:translateX(-50%);color:#fff;font-family:Arial,sans-serif;font-size:22px;font-weight:600;text-align:center;text-shadow:0 2px 6px rgba(0,0,0,0.9);background:rgba(0,0,0,0.6);padding:8px 20px;border-radius:8px;opacity:0;pointer-events:none;z-index:1000;max-width:75%;width:auto;word-wrap:break-word;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.3;">${sentence}</div>\n`;
-
-          gsapAnimations += `window.__timelines["main"].to("#sub-${i}", { opacity: 1, duration: 0.2 }, ${start});`;
-          gsapAnimations += `window.__timelines["main"].to("#sub-${i}", { opacity: 0, duration: 0.2 }, ${Math.max(0, end - 0.3)});`;
-        });
-
-        // Inject subtitle overlays + GSAP animations into composition
-        const compositionPath = path.join(workDir, 'index.html');
-        let composition = await fs.readFile(compositionPath, 'utf-8');
-
-        // Insert overlay divs before </body>
-        composition = composition.replace('</body>', `${overlaysHtml}\n</body>`);
-
-        // Append GSAP timeline calls after the timeline creation
-        // Match window.__timelines["main"] = <variable>;
-        composition = composition.replace(
-          /(window\.__timelines\[?"main"?\]\s*=\s*\w+;)/,
-          `$1\n${gsapAnimations}`
-        );
-
-        await fs.writeFile(compositionPath, composition);
-        const vttContent = timedSentences.map((ts, i) => {
-          const fmt = (secs) => {
-            const totalMs = Math.round(secs * 1000);
-            const h = Math.floor(totalMs / 3600000);
-            const m = Math.floor((totalMs % 3600000) / 60000);
-            const s = Math.floor((totalMs % 60000) / 1000);
-            const ms = totalMs % 1000;
-            return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
-          };
-          return `${i + 1}\n${fmt(ts.start)} --> ${fmt(ts.end)}\n${ts.text}`;
-        }).join('\n\n');
-        await updateDebug(videoId, { subtitles_vtt: vttContent.substring(0, 500), subtitle_count: sentences.length });
-        console.log(`[generate] ${sentences.length} subtitle overlays injected`);
-      } catch (e) {
-        console.error('[generate] subtitles error:', e.message);
-      }
-    }
+    // Subtitles require alignment against the actual recording. They are created
+    // in the narration editor after alignment, never estimated from text length.
 
     // Save composition path
     const db = await getDb();

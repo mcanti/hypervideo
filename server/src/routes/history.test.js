@@ -16,6 +16,7 @@ const dbPath = path.join(tempDir, 'www2video.db');
 beforeAll(async () => {
   await fs.mkdir(tempDir, { recursive: true });
   process.env.DB_PATH = dbPath;
+  process.env.STUDIO_DIR = path.join(tempDir, 'studio');
 
   // Create fresh DB with schema
   const SQL = await initSqlJs();
@@ -39,6 +40,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await fs.rm(tempDir, { recursive: true, force: true });
+  delete process.env.DB_PATH;
+  delete process.env.STUDIO_DIR;
 });
 
 async function seedVideos(rows) {

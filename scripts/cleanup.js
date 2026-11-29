@@ -6,30 +6,33 @@
  * Run: node scripts/cleanup.js
  */
 
-import 'dotenv/config';
+import '../server/src/services/load-env.js';
 import fs from 'fs/promises';
 import path from 'path';
 import { existsSync } from 'fs';
-import initSqlJs from 'sql.js';
+import { getDb, saveAndClose } from '../server/src/services/video-db.js';
+import { fileURLToPath } from 'node:url';
+
+// Match `npm run dev:server`: relative .env paths resolve from server/.
+process.chdir(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../server'));
+import { studioRead } from '../server/src/services/studio-store.js';
 
 const MAX_AGE_DAYS = parseInt(process.env.MAX_AGE_DAYS || '7', 10);
 const MAX_AGE_MS = MAX_AGE_DAYS * 24 * 60 * 60 * 1000;
-const DB_PATH = process.env.DB_PATH || '/app/server/data/www2video.db';
 const RENDERS_DIR = process.env.RENDERS_DIR || '/app/server/renders';
 
 async function main() {
   console.log(`[cleanup] Starting (max age: ${MAX_AGE_DAYS} days)...`);
 
-  const SQL = await initSqlJs();
-  let db;
-  try {
-    const buf = await fs.readFile(DB_PATH);
-    db = new SQL.Database(buf);
-  } catch {
-    console.log('[cleanup] No DB found.');
-    return;
-  }
+  // Hold the studio lease first, then the DB lease. A project cannot be
+  // created or imported between reading protected IDs and deleting records.
+  await studioRead(async studio => {
+  const protectedIds = new Set(studio.versions.map(version => version.videoId).filter(Boolean));
 
+  // The same OS-level lease used by the server spans the complete cleanup
+  // read-modify-write cycle, even when this script runs as a separate process.
+  const db = await getDb();
+  try {
   const cutoff = new Date(Date.now() - MAX_AGE_MS).toISOString();
   console.log(`[cleanup] Cutoff: ${cutoff}`);
 
@@ -48,6 +51,7 @@ async function main() {
   let freedBytes = 0;
 
   for (const video of toDelete) {
+    if (protectedIds.has(video.id)) continue;
     for (const p of [video.composition_path, video.render_path, video.tts_path]) {
       if (p) {
         try {
@@ -86,13 +90,10 @@ async function main() {
     }
   }
 
-  const data = db.export();
-  const tmpPath = DB_PATH + '.tmp.cleanup';
-  await fs.writeFile(tmpPath, Buffer.from(data));
-  await fs.rename(tmpPath, DB_PATH);
-  db.close();
-
+  await saveAndClose(db);
   console.log(`[cleanup] Done. Deleted ${deletedFiles} files, freed ${(freedBytes/1024/1024).toFixed(2)} MB`);
+  } finally { db.close(); }
+  });
 }
 
 main().catch(err => {

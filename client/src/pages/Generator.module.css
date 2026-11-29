@@ -566,3 +566,28 @@
 /* ---- Animations ---- */
 @keyframes spin { to { transform: rotate(360deg); } }
 @keyframes shimmer { 0% { width: 20%; } 50% { width: 70%; } 100% { width: 20%; } }
+
+/* Creative brief workspace */
+.studioHeading { display:flex; justify-content:space-between; align-items:flex-start; color:#7667e8; }
+.studioHeading h2 { margin:8px 0 5px; color:var(--text-primary); font-size:24px; letter-spacing:-.04em; }
+.studioHeading p { margin:0; color:var(--text-secondary); font-size:13px; line-height:1.5; }
+.eyebrow { color:#7667e8; font-size:10px; font-weight:700; letter-spacing:.14em; }
+.briefGrid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+.assistButton { display:inline-flex; align-items:center; justify-content:center; gap:8px; border:1px solid #d9d2fb; border-radius:10px; padding:10px 14px; background:#f4f1ff; color:#5946c3; font-family:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+.assistButton:disabled { opacity:.5; cursor:not-allowed; }
+.suggestion { display:flex; flex-direction:column; gap:10px; padding:15px; background:#f7f5ff; border:1px solid #e0dafb; border-radius:14px; color:var(--text-primary); font-size:13px; }
+.suggestion textarea { width:100%; }
+.assistError { color:#b42318; font-size:13px; margin:0; }
+.referencePanel { display:flex; flex-direction:column; gap:8px; padding:16px; border:1px solid var(--border); border-radius:14px; background:var(--surface); }
+.referencePanel label { display:flex; flex-direction:column; gap:8px; }
+.referencePanel p { margin:0; font-size:12px; line-height:1.5; color:var(--text-secondary); }
+.referencePanel textarea { width:100%; }
+@media (max-width:640px) { .briefGrid { grid-template-columns:1fr; } }
+.saveState { font-size:11px; color:#8c91a1; text-align:right; margin-top:-10px; }
+.mentionList { display:flex; flex-direction:column; max-height:180px; overflow:auto; margin-top:-12px; border:1px solid #ddd9f3; border-radius:10px; background:white; box-shadow:0 8px 20px #28223a18; z-index:2; }
+.mentionList button { padding:9px 12px; border:0; background:white; text-align:left; color:#303144; cursor:pointer; }.mentionList button:hover { background:#f2efff; }.mentionList button span { color:#7a69d4; font-size:10px; text-transform:uppercase; margin-right:8px; }.mentionList>span { padding:10px; color:#777; font-size:12px; }
+.versionPanel { border:1px solid var(--border); border-radius:16px; background:var(--surface); padding:16px; }.versionHeader { display:flex; justify-content:space-between; font-size:14px; }.versionHeader span { color:#7768c8; }.versionPanel>p { color:var(--text-tertiary); font-size:12px; }.versionRow { display:flex; gap:8px; border-top:1px solid var(--border); padding:10px 0; }.versionRow button { cursor:pointer; border:0; background:none; color:#7867cd; }.versionRow button:first-child { flex:1; min-width:0; display:flex; flex-direction:column; align-items:start; gap:4px; text-align:left; color:var(--text-primary); }.versionRow span { color:var(--text-tertiary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:100%; font-size:12px; }.adjustPanel { display:flex; flex-direction:column; gap:8px; padding:12px; background:#f5f3ff; border-radius:10px; font-size:12px; }.adjustPanel p { margin:0; color:var(--text-secondary); overflow-wrap:anywhere; }
+.storyScene { display:grid; grid-template-columns:1fr 80px; gap:8px; }.storyScene textarea { grid-column:1 / -1; }
+.scenePanel { padding:16px; background:white; border:1px solid var(--border); border-radius:14px; font-size:13px; }.scenePanel>div { display:flex; overflow-x:auto; gap:8px; padding-top:10px; }.scenePanel button { min-width:130px; max-width:170px; display:flex; flex-direction:column; align-items:start; text-align:left; gap:5px; padding:10px; border:1px solid #e7e6ef; background:#f9f8fe; border-radius:9px; cursor:pointer; }.scenePanel button span { color:#8876e4; font-size:10px; font-weight:700; }.scenePanel button b { width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }.scenePanel button small { color:#8b8da0; }
+.safeStage { position:relative; line-height:0; }.safeOverlay { position:absolute; pointer-events:none; inset:10%; border:1px dashed rgba(255,255,255,.9); box-shadow:0 0 0 1px rgba(0,0,0,.3); z-index:3; }
+.safeWarning { margin:0 12px 12px; padding:9px 11px; border-radius:8px; background:#fff5de; color:#84550c; font-size:12px; line-height:1.5; }

@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import { randomUUID } from 'crypto';
+import { normalizeCompositionDuration } from './composition-duration.js';
 
 const RENDERS_DIR = process.env.RENDERS_DIR || '/app/server/renders';
 
@@ -34,8 +35,8 @@ export class HyperFramesEngine {
   /**
    * Write a composition HTML file
    */
-  async writeComposition(html) {
-    await fs.writeFile(path.join(this.workDir, 'index.html'), html, 'utf-8');
+  async writeComposition(html, { duration } = {}) {
+    await fs.writeFile(path.join(this.workDir, 'index.html'), normalizeCompositionDuration(html, duration), 'utf-8');
   }
 
   /**
@@ -68,6 +69,12 @@ export class HyperFramesEngine {
    * Render the composition
    */
   async render({ quality = 'draft', fps = 30, variables = {} } = {}) {
+    // Normalize legacy projects too; this is idempotent and keeps the saved
+    // composition's preview metadata aligned with the output duration.
+    const compositionPath = path.join(this.workDir, 'index.html');
+    const original = await fs.readFile(compositionPath, 'utf8');
+    const normalized = normalizeCompositionDuration(original);
+    if (normalized !== original) await fs.writeFile(compositionPath, normalized, 'utf8');
     const projectName = path.basename(this.workDir);
     const outputDir = path.join(RENDERS_DIR, projectName);
     await fs.mkdir(outputDir, { recursive: true });
@@ -131,10 +138,10 @@ export class HyperFramesEngine {
 <html>
 <head><meta charset="UTF-8"><title>Video</title></head>
 <body>
-  <div data-composition-id="root" data-width="1920" data-height="1080">
-    <div class="scene-content">
-      <h1 id="title" class="clip" data-start="0" data-duration="5">Your Video</h1>
-    </div>
+  <div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-duration="5">
+    <section id="scene-0" class="clip scene-content" data-start="0" data-duration="5" data-track-index="1">
+      <h1 id="title">Your Video</h1>
+    </section>
     <style>
       .scene-content {
         display: flex; flex-direction: column;

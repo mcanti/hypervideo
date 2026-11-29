@@ -58,7 +58,7 @@ ${stockVideos.map((v, i) => `  ${i + 1}. src="${v.compositionUrl || v.url}" — 
 
 |- Format for each video element:
   <video id="stock-{i}" src="{url}" muted loop style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;"></video>`
-    : '\n- NO video elements in the HTML (we add them separately)';
+    : ((options.mediaUrls?.length || options.projectAssets?.some(asset => asset.kind === 'video')) ? '\n- User-provided media may be used as image or video elements where appropriate.' : '\n- NO video elements in the HTML (we add them separately)');
 
   const systemPrompt = `You are a HyperFrames composition expert. Generate ONLY the HTML content for a video composition.
 
@@ -108,6 +108,12 @@ ${videoInstructions}
 The total duration is EXACTLY ${duration} seconds. If there are multiple scenes, their durations must add up to ${duration}.`;
 
   const brandSection = [];
+  if (options.projectAssets?.length) {
+    brandSection.push(`Project assets are copied alongside the composition. Use the exact relative paths below, not external URLs. Use assets where requested in the brief. For video and audio use HyperFrames media timing attributes; do not invent files:\n${options.projectAssets.map(a => `- ${a.name} (${a.kind}): ${a.path}`).join('\n')}`);
+  }
+  if (options.mediaUrls?.length) {
+    brandSection.push(`The user supplied these direct media URLs. Use them as image or video elements as appropriate to the user's brief. Preserve each URL exactly and do not invent additional assets:\n${options.mediaUrls.map((url, i) => `${i + 1}. ${url}`).join('\n')}`);
+  }
   if (options.brandColors) {
     brandSection.push(`Brand color palette: ${JSON.stringify(options.brandColors)}. Use these as accent colors.`);
   }

@@ -2,7 +2,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import crypto from 'crypto';
 
-const KEY_PATH = process.env.TTS_SERVICE_ACCOUNT || '/app/keys/service-account.json';
+const KEY_PATH = process.env.TTS_SERVICE_ACCOUNT_PATH || process.env.TTS_SERVICE_ACCOUNT || '/app/keys/service-account.json';
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'gen-lang-client-0575393893';
 const LOCATION = 'us-central1';
 const TTS_MODEL = 'gemini-3.1-flash-tts-preview';

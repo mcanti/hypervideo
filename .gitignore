@@ -1,6 +1,8 @@
 node_modules/
 client/dist/
 .env
+/keys/
 *.db
+*.db.lock
 /server/renders/
-/server/data/projects/
+/server/data/

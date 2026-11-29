@@ -1,102 +1,53 @@
 import { Router } from 'express';
-import path from 'path';
-import fs from 'fs/promises';
-import initSqlJs from 'sql.js';
+import { getDb, saveAndClose } from '../services/video-db.js';
+import { studioRead } from '../services/studio-store.js';
 
 const router = Router();
 
-const DB_PATH = process.env.DB_PATH || path.resolve('/app/server/data', 'www2video.db');
-
-let _SQL = null;
-async function getSQL() {
-  if (!_SQL) _SQL = await initSqlJs();
-  return _SQL;
-}
-
-async function queryAll(sql, params = []) {
-  const SQL = await getSQL();
+router.get('/history', async (req, res) => {
   let db;
   try {
-    const buf = await fs.readFile(DB_PATH);
-    db = new SQL.Database(buf);
-  } catch {
-    return [];
-  }
-  const stmt = db.prepare(sql);
-  stmt.bind(params);
-  const rows = [];
-  while (stmt.step()) rows.push(stmt.getAsObject());
-  stmt.free();
-  db.close();
-  return rows;
-}
-
-// GET /api/history
-router.get('/history', async (req, res) => {
-  try {
-    const rows = await queryAll(
-      'SELECT id, prompt, status, quality, source_url, error, created_at FROM videos ORDER BY created_at DESC LIMIT 50'
-    );
+    db = await getDb();
+    const stmt = db.prepare('SELECT id, prompt, status, quality, source_url, error, created_at FROM videos ORDER BY created_at DESC LIMIT 50');
+    const rows = [];
+    try { while (stmt.step()) rows.push(stmt.getAsObject()); } finally { stmt.free(); }
     res.json(rows);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+  } catch (err) { res.status(500).json({error:err.message}); }
+  finally { db?.close(); }
 });
 
-// DELETE /api/video/:id
+// Kept for standalone legacy router consumers; the main video route owns files.
 router.delete('/video/:id', async (req, res) => {
+  let db;
   try {
-    const SQL = await getSQL();
-    const buf = await fs.readFile(DB_PATH);
-    const db = new SQL.Database(buf);
+    if (await studioRead(data => data.versions.some(v => v.videoId === req.params.id))) return res.status(409).json({error:'This video belongs to a saved project version.'});
+    db = await getDb();
     db.run('DELETE FROM videos WHERE id = ?', [req.params.id]);
-    const data = db.export();
-    await fs.writeFile(DB_PATH, Buffer.from(data));
-    db.close();
-    res.json({ ok: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    await saveAndClose(db); db = null;
+    res.json({ok:true});
+  } catch (err) { res.status(500).json({error:err.message}); }
+  finally { db?.close(); }
 });
 
-// POST /api/video/:id/re-render
 router.post('/video/:id/re-render', async (req, res) => {
+  let db;
   try {
-    const SQL = await getSQL();
-    const buf = await fs.readFile(DB_PATH);
-    const db = new SQL.Database(buf);
-
+    db = await getDb();
     const stmt = db.prepare('SELECT * FROM videos WHERE id = ?');
     stmt.bind([req.params.id]);
     let video = null;
     if (stmt.step()) video = stmt.getAsObject();
     stmt.free();
-
-    if (!video) {
-      db.close();
-      return res.status(404).json({ error: 'Not found' });
-    }
-
+    if (!video) return res.status(404).json({error:'Not found'});
     const newId = crypto.randomUUID();
     const newPrompt = req.body.prompt || video.prompt;
-    db.run(`INSERT INTO videos (id, prompt, status, source_url, brand_colors) VALUES (?, ?, 'generating', ?, ?)`,
-      [newId, newPrompt, video.source_url, video.brand_colors]);
-    const data = db.export();
-    await fs.writeFile(DB_PATH, Buffer.from(data));
-    db.close();
-
-    // Import and trigger background gen (dynamic to avoid circular)
-    const { generateInBackground, generateFromWebsite } = await import('./video.js');
-    if (video.source_url) {
-      generateFromWebsite(newId, video.source_url, newPrompt);
-    } else {
-      generateInBackground(newId, newPrompt, {});
-    }
-
-    res.status(202).json({ videoId: newId, status: 'generating' });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
+    db.run("INSERT INTO videos (id, prompt, status, source_url, brand_colors) VALUES (?, ?, 'generating', ?, ?)", [newId, newPrompt, video.source_url, video.brand_colors]);
+    await saveAndClose(db); db = null;
+    const { generateInBackground } = await import('./video.js');
+    generateInBackground(newId, newPrompt, {sourceUrl:video.source_url || ''});
+    res.status(202).json({videoId:newId,status:'generating'});
+  } catch (err) { res.status(500).json({error:err.message}); }
+  finally { db?.close(); }
 });
 
 export default router;
