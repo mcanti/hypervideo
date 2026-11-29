@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import styles from './Modal.module.css';
 
-export default function Modal({ title, onClose, actions, wide = false, children }) {
+export default function Modal({ title, onClose, actions, wide = false, narrow = false, children }) {
   const dialog = useRef(null);
   const close = useRef(onClose);
   close.current = onClose;
@@ -23,7 +23,7 @@ export default function Modal({ title, onClose, actions, wide = false, children 
   };
   return createPortal(
     <div className={styles.overlay}>
-      <div ref={dialog} className={`${styles.dialog} ${wide ? styles.wide : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onKeyDown={onKeyDown}>
+      <div ref={dialog} className={`${styles.dialog} ${wide ? styles.wide : ''} ${narrow ? styles.narrow : ''}`} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onKeyDown={onKeyDown}>
         <header className={styles.header}>
           <h2>{title}</h2>
           <div className={styles.actions}>{actions}<button type="button" className={styles.close} onClick={onClose} aria-label="Închide"><X size={18} /></button></div>

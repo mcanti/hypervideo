@@ -1,0 +1,8 @@
+.form { display:flex; flex-direction:column; gap:14px; padding:20px; }
+.form label { display:flex; flex-direction:column; gap:7px; color:#5f6478; font-size:12px; font-weight:600; }
+.form input { width:100%; padding:10px 12px; border:1px solid #d9d9e6; border-radius:9px; color:#1d2030; font:inherit; font-size:14px; font-weight:400; }
+.form p { margin:0; color:#a12626; font-size:13px; }
+.form div { display:flex; justify-content:flex-end; gap:8px; }
+.form button { padding:9px 16px; border:1px solid #e2e3eb; border-radius:9px; background:#fff; color:#555b6f; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+.form button[type="submit"] { border-color:#7667e8; background:#7667e8; color:#fff; }
+.form button:disabled { opacity:.5; cursor:not-allowed; }

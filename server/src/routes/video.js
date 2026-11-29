@@ -21,7 +21,7 @@ import { videoChanges } from '../services/video-events.js';
 import { rewriteBrief, planSurprise, gatherStock, surpriseBrief, useMaterials } from '../services/creative.js';
 import { saveSiteMaterials } from '../services/site-materials.js';
 import { describeScenes } from '../services/scene-editor.js';
-import { writeScript, applyNarration, readScript } from '../services/narration-script.js';
+import { writeScript, applyNarration, readScript, ensureNarration } from '../services/narration-script.js';
 
 const router = Router();
 
@@ -309,6 +309,16 @@ async function surpriseInBackground(videoId, parent, parentVersion, version) {
   await reviseVersion(revised, { instruction: `Surprinde-mă: ${plan.concept}. ${plan.changes}${used.length ? ` Materiale noi folosite: ${names(used)}.` : ''}${unused.length ? ` Descărcate, dar nefolosite: ${names(unused)}.` : ''}` });
 }
 
+/** Generate a missing voice (imported versions) and remember where it is. */
+async function restoreVoice(videoId, compositionPath) {
+  const file = await ensureNarration(compositionPath);
+  if (!file) return;
+  const db = await getDb();
+  db.run('UPDATE videos SET tts_path = ? WHERE id = ?', [file, videoId]);
+  await saveAndClose(db);
+  await updateDebug(videoId, { audio_error: null });
+}
+
 /** The public view of a video row, shared by the status and events routes. */
 function statusPayload(video) {
   let progress = { step: video.status, message: '', pct: 0 };
@@ -415,6 +425,12 @@ router.get('/:id/composition', async (req, res) => {
     }
     if (!video.composition_path) return res.status(400).json({ error: 'No composition path' });
 
+    // A preview without its voice is still useful; the reason is shown with the status.
+    try { await restoreVoice(video.id, video.composition_path); }
+    catch (err) {
+      console.warn('[composition] voice not restored:', err.message);
+      await updateDebug(video.id, { audio_error: err.message });
+    }
     const htmlPath = path.join(video.composition_path, 'index.html');
     const html = withPreviewRuntime(await prepareComposition(await fs.readFile(htmlPath, 'utf-8')));
 
@@ -493,6 +509,9 @@ async function renderInBackground(videoId, compositionPath, quality) {
     const { HyperFramesEngine } = await import('../services/hyperframes.js');
     const engine = new HyperFramesEngine(compositionPath);
 
+    // Rendering without a voice that should be there would be a silent failure.
+    try { await restoreVoice(videoId, compositionPath); }
+    catch (err) { throw new Error(`Vocea nu a putut fi generată: ${err.message}`); }
     await updateProgress(videoId, 'rendering_video', '🎬 Se generează videoclipul...', 50);
 
     const renderResult = await engine.render({ quality: quality || 'draft' });

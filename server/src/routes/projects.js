@@ -1,5 +1,7 @@
 import { Router, raw } from 'express';
 import fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
+import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { studioRead, studioWrite, projectDir, assetFile, now } from '../services/studio-store.js';
@@ -8,7 +10,7 @@ import { addAsset, importStockAsset } from '../services/project-assets.js';
 import { deleteVersion } from '../services/version-pipeline.js';
 import { duplicateProject } from '../services/project-duplicate.js';
 import { readSettings } from '../services/settings-store.js';
-import { exportProject, importProject, importLegacyHistory, TRANSFER_MIME } from '../services/project-transfer.js';
+import { exportProject, importProjectFile, receiveArchive, importLegacyHistory, TRANSFER_MIME } from '../services/project-transfer.js';
 
 const router = Router();
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -33,16 +35,20 @@ router.post('/', wrap(async (req, res) => {
 }));
 // Backups use an explicit media type so the JSON parser does not consume large uploads.
 router.post('/import-legacy', wrap(async (_req,res) => res.json(await importLegacyHistory())));
-router.post('/import', raw({type:TRANSFER_MIME,limit:'140mb'}), wrap(async (req,res) => {
-  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({error:'Project archive is required.'});
-  let archive; try { archive=JSON.parse(req.body.toString('utf8')); } catch { return res.status(400).json({error:'Invalid project archive.'}); }
-  res.status(201).json(await importProject(archive));
+router.post('/import', wrap(async (req,res) => {
+  if (!req.is(TRANSFER_MIME)) return res.status(400).json({error:'Project archive is required.'});
+  const {file}=await receiveArchive(req);
+  try { res.status(201).json(await importProjectFile(file)); }
+  finally { await fs.rm(file,{force:true}); }
 }));
 router.get('/:projectId/export', wrap(async (req,res) => {
   const archive=await exportProject(req.params.projectId);
   res.set('Content-Type',TRANSFER_MIME);
+  res.set('Content-Length',String(archive.size));
   res.set('Content-Disposition',`attachment; filename="www2video-${req.params.projectId}.www2video"`);
-  res.send(JSON.stringify(archive));
+  try { await pipeline(createReadStream(archive.path),res); }
+  catch (err) { console.warn('[export] download interrupted:', err.message); }
+  finally { await fs.rm(archive.path,{force:true}); }
 }));
 router.get('/:projectId', wrap(async (req, res) => {
   const result = await studioRead(data => {

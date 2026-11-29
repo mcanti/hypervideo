@@ -21,6 +21,7 @@ vi.mock('../services/narration-script.js', () => ({
   writeScript: vi.fn(async ({ source }) => ({ voice: 'Kore', style: 'cald', segments: [{ id: 's', text: source || 'Text scris', direction: '' }] })),
   applyNarration: vi.fn(async ({ html, script }) => ({ html, script, text: script.segments[0].text, duration: 3, videoDuration: 12 })),
   readScript: vi.fn(async () => null),
+  ensureNarration: vi.fn(async () => null),
 }));
 vi.mock('../services/hyperframes.js', async () => {
   const fs = await import('node:fs/promises'); const path = await import('node:path');

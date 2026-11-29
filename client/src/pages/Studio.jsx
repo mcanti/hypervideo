@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { FolderPlus, Link, FolderOpen, Film, Archive, Copy, Plus, AlertCircle, Download, Upload, Settings, Pencil, Languages, Bug, Search, Check } from 'lucide-react';
 import { useTranslation } from '../i18n/useTranslation.jsx';
 import SettingsDialog from '../components/SettingsDialog.jsx';
+import NewProjectDialog from '../components/NewProjectDialog.jsx';
 import FileDropZone from '../components/FileDropZone.jsx';
 import StockBrowser, { orientationFor } from '../components/StockBrowser.jsx';
 import Generator from './Generator.jsx';
@@ -32,7 +33,7 @@ export default function Studio() {
   const [uploadStatus, setUploadStatus] = useState('');
   const [stockOpen, setStockOpen] = useState(false);
   const [creditsCopied, setCreditsCopied] = useState(false);
-  const [name, setName] = useState('');
+  const [creating, setCreating] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsRevision, setSettingsRevision] = useState(0);
   const activeProject = useRef(null);
@@ -58,11 +59,14 @@ export default function Studio() {
     return next;
   }, []);
   useEffect(() => { refreshProjects().catch(e => setError(e.message)); }, [refreshProjects]);
-  async function createProject(event) {
-    event.preventDefault(); if (!name.trim()) return;
-    try { setBusy(true); const item = await request('/api/projects', json('POST', { name: name.trim() })); setName(''); await refreshProjects(); await openProject(item.id); }
-    catch (e) { setError(e.message); } finally { setBusy(false); }
+  // Errors stay in the dialog, so the typed name is not lost.
+  async function createProject(name) {
+    const item = await request('/api/projects', json('POST', { name }));
+    setCreating(false);
+    try { await refreshProjects(); await openProject(item.id); }
+    catch (e) { setError(e.message); }
   }
+
   // One failed file does not stop the others; all failures are reported together.
   async function uploadFiles(files) {
     const id = project.id, failed = [];
@@ -97,7 +101,10 @@ export default function Studio() {
       setSnapshotting(true);
       await flushDraft(project.id);
       const response = await fetch(`/api/projects/${encodeURIComponent(project.id)}/export`);
-      if (!response.ok) throw new Error('Exportul proiectului a eșuat.');
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw new Error(body.error ? `Exportul proiectului a eșuat: ${body.error}` : 'Exportul proiectului a eșuat.');
+      }
       const objectUrl = URL.createObjectURL(await response.blob());
       const link = document.createElement('a'); link.href = objectUrl;
       link.download = `${project.name.replace(/[\\/:*?"<>|]/g, '_')}.www2video`;
@@ -153,11 +160,10 @@ export default function Studio() {
     </header>
     <div className={styles.body}>
       <aside className={styles.sidebar}>
-        <div className={styles.sectionTitle}><span>PROIECTE</span><FolderOpen size={15}/></div>
-        <form onSubmit={createProject} className={styles.createForm}><input value={name} onChange={e=>setName(e.target.value)} placeholder="Nume proiect" aria-label="Nume proiect" maxLength={200}/><button disabled={busy || !name.trim()} title="Creează proiect" aria-label="Creează proiect"><Plus size={17}/></button></form>
+        <div className={styles.sectionTitle}><span>PROIECTE</span><button type="button" onClick={()=>setCreating(true)} aria-label="Proiect nou" title="Proiect nou"><Plus size={16}/></button></div>
         <div className={styles.projectList}>
           {projects.filter(p => showArchived || !p.archived).map(p => <button key={p.id} className={`${styles.projectButton} ${project?.id === p.id ? styles.active : ''}`} onClick={() => openProject(p.id).catch(e => setError(e.message))}><span className={styles.projectMark}>{p.name.slice(0,1).toUpperCase()}</span><span>{p.name}</span>{p.archived && <Archive size={13}/>}</button>)}
-          {!projects.length && <p className={styles.muted}>Creează primul proiect pentru a începe.</p>}
+          {!projects.length && <p className={styles.muted}>Apasă + pentru a crea primul proiect.</p>}
         </div>
         <div className={styles.sidebarFooter}>
           <button className={styles.sideAction} onClick={()=>setShowArchived(!showArchived)}><Archive size={14}/> {showArchived ? 'Ascunde arhivatele' : 'Afișează arhivatele'}</button>
@@ -167,7 +173,7 @@ export default function Studio() {
       </aside>
       <div className={styles.content} aria-busy={navigating || snapshotting}>
         {error && <div className={styles.error} role="alert"><AlertCircle size={16}/>{error}<button onClick={()=>setError('')}>×</button></div>}
-        {!project ? <div className={styles.empty}><div className={styles.emptyIcon}><FolderPlus size={28}/></div><span className={styles.kicker}>CREATIVE WORKSPACE</span><h1>Ideile tale merită<br/>un spațiu al lor.</h1><p>Creează un proiect pentru a organiza materialele, brief-ul și versiunile video într-un singur loc.</p><span>← Începe din bara de proiecte</span></div> : <fieldset ref={workspaceRef} className={styles.workspace} disabled={navigating || snapshotting}>
+        {!project ? <div className={styles.empty}><div className={styles.emptyIcon}><FolderPlus size={28}/></div><span className={styles.kicker}>CREATIVE WORKSPACE</span><h1>Ideile tale merită<br/>un spațiu al lor.</h1><p>Creează un proiect pentru a organiza materialele, brief-ul și versiunile video într-un singur loc.</p><button type="button" className={styles.emptyAction} onClick={()=>setCreating(true)}><Plus size={15}/> Proiect nou</button></div> : <fieldset ref={workspaceRef} className={styles.workspace} disabled={navigating || snapshotting}>
           <Generator key={project.id} project={project} assetsPanel={assetsPanel}
             projectTitle={<div className={styles.projectName}><h1 title={project.name}>{project.name}</h1><button type="button" onClick={renameProject} aria-label="Redenumește proiectul" title="Redenumește proiectul"><Pencil size={14}/></button>{project.archived && <span>Arhivat</span>}</div>}
             projectActions={<div className={styles.actions}><button type="button" onClick={duplicate}><Copy size={14}/> Duplică</button><a href={`/api/projects/${project.id}/export`} onClick={exportProject}><Download size={14}/> Exportă</a><button type="button" onClick={()=>updateProject({archived:!project.archived})}><Archive size={14}/> {project.archived ? 'Dezarhivează' : 'Arhivează'}</button></div>}
@@ -177,6 +183,7 @@ export default function Studio() {
     </div>
     {stockOpen && project && <StockBrowser key={project.id} projectId={project.id} assets={project.assets} language={lang}
       defaultOrientation={orientationFor(project.settings?.width, project.settings?.height)} onAdded={refreshProject} onClose={()=>setStockOpen(false)}/>}
+    {creating && <NewProjectDialog onCreate={createProject} onClose={()=>setCreating(false)}/>}
     {settingsOpen && <SettingsDialog onClose={()=>setSettingsOpen(false)} onSaved={()=>{ setSettingsRevision(value=>value+1); setSettingsOpen(false); }}/>}
   </div>;
 }

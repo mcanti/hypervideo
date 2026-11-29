@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { speak, wavInfo, speechKey } from './speech.js';
-import { normalizeScript, placeSegments, mixLines, applyNarration, draftNarration, writeScript, styleFor } from './narration-script.js';
+import { normalizeScript, placeSegments, mixLines, applyNarration, draftNarration, writeScript, styleFor, ensureNarration } from './narration-script.js';
 
 const generate = vi.fn();
 vi.mock('@google/generative-ai', () => ({ GoogleGenerativeAI: class { getGenerativeModel() { return { generateContent: generate }; } } }));
@@ -78,6 +78,18 @@ describe('narration script', () => {
     const draft = await draftNarration(result.html, result.script);
     expect(draft.match(/id="narration-line-\d"/g)).toHaveLength(2);
     expect(draft).not.toContain('id="narration" ');
+  });
+  it('rebuilds a missing voice once, as after an import', async () => {
+    const workDir = path.join(dir, 'imported'); await fs.mkdir(workDir, { recursive: true });
+    await applyNarration({ workDir, html, script });
+    expect(await ensureNarration(workDir)).toBeNull();
+    await fs.rm(path.join(workDir, 'audio'), { recursive: true });
+    const [first, second] = await Promise.all([ensureNarration(workDir), ensureNarration(workDir)]);
+    expect(first).toBe(path.join(workDir, 'audio', 'narration.wav'));
+    expect(second).toBe(first);
+    expect(wavInfo(await fs.readFile(first)).duration).toBeGreaterThan(1);
+    expect((await fs.readFile(path.join(workDir, 'index.html'), 'utf8')).match(/id="narration"/g)).toHaveLength(1);
+    expect(await ensureNarration(path.join(dir, 'composition-without-script'))).toBeNull();
   });
   it('removes the narration when no lines remain', async () => {
     const workDir = path.join(dir, 'empty'); await fs.mkdir(workDir, { recursive: true });

@@ -49,6 +49,27 @@ describe('project studio', () => {
     const uploads = fetcher.mock.calls.map(([url])=>url).filter(url=>url.includes('/assets/upload'));
     expect(uploads).toEqual(['/api/projects/drop-project/assets/upload?name=rau.txt','/api/projects/drop-project/assets/upload?name=poza.png']);
   });
+  it('creates a project from the + dialog and keeps the name when it fails', async () => {
+    const created = { id:'new-project', name:'Toamnă', brief:'', assets:[], versions:[] };
+    let attempts = 0;
+    const fetcher = vi.fn(async (url, options) => options?.method === 'POST'
+      ? (attempts++ ? {ok:true,json:async()=>created} : {ok:false,json:async()=>({error:'Nu s-a putut crea.'})})
+      : {ok:true,json:async()=>url === '/api/projects' ? (attempts > 1 ? [created] : []) : created});
+    vi.stubGlobal('fetch', fetcher);
+    render(<I18nProvider><Studio /></I18nProvider>);
+    expect(screen.queryByRole('textbox', {name:/Numele proiectului/})).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', {name:/Proiect nou/})[0]);
+    const field = screen.getByRole('textbox', {name:/Numele proiectului/});
+    expect(field).toHaveFocus();
+    fireEvent.change(field, {target:{value:'  Toamnă '}});
+    fireEvent.click(screen.getByRole('button', {name:'Creează proiect'}));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nu s-a putut crea.');
+    expect(field).toHaveValue('  Toamnă ');
+    fireEvent.click(screen.getByRole('button', {name:'Creează proiect'}));
+    expect(await screen.findByRole('heading', {name:'Toamnă'})).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(JSON.parse(fetcher.mock.calls.find(([,o])=>o?.method==='POST')[1].body)).toEqual({name:'Toamnă'});
+  });
   it('inserts stable asset references through the mention picker', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ok:true,json:async()=>({})})));
     const asset = {id:'12345678-1234-4234-8234-123456789abc',name:'logo.png',kind:'image'};

@@ -174,6 +174,23 @@ export async function applyNarration({ workDir, html, script, fitScenes = false,
   return { html: output, script: stored, text: scriptText(stored), duration: length, videoDuration: videoLength };
 }
 
+const rebuilding = new Map();
+
+/**
+ * Build the voice of a version whose audio files are missing, such as an
+ * imported one. Returns the new narration file, or null if nothing was missing.
+ */
+export function ensureNarration(workDir) {
+  if (!rebuilding.has(workDir)) rebuilding.set(workDir, (async () => {
+    const script = await readScript(workDir);
+    const target = path.join(workDir, 'audio', 'narration.wav');
+    if (!script?.segments.length || await exists(target)) return null;
+    await applyNarration({ workDir, html: await fs.readFile(path.join(workDir, 'index.html'), 'utf8'), script });
+    return target;
+  })().finally(() => rebuilding.delete(workDir)));
+  return rebuilding.get(workDir);
+}
+
 /** The script with what is known about each line's audio, for the editor. */
 export async function scriptWithAudio(script, workDir) {
   const segments = await Promise.all(script.segments.map(async segment => {

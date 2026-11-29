@@ -141,7 +141,7 @@ Add `projectId` and `assetIds` in `options` to create a project version. → `20
 - `GET/POST /api/projects`, `GET/PATCH /api/projects/:id`: manage projects and saved briefs.
 - `POST /api/projects/:id/assets/upload` accepts binary media as `application/octet-stream` with `?name=...`; `POST /api/projects/:id/assets/import` accepts a public direct URL.
 - `POST /api/video/:id/adjust` takes `projectId`, `parentVersionId`, `instruction` and optional `assetIds`; it creates a separate child version.
-- `GET /api/projects/:id/export` downloads a `.www2video` package; `POST /api/projects/import` accepts it as `application/vnd.www2video.project+json`. The decoded file limit is 100 MiB.
+- `GET /api/projects/:id/export` downloads a `.www2video` package; `POST /api/projects/import` accepts it as `application/vnd.www2video.project+json`. The package carries the materials, compositions and narration scripts. Rendered MP4s and voices that have a script are left out: the voice is generated again (Gemini calls) the first time a version is previewed or rendered, and may differ slightly; render again for the MP4. Recordings without a script are included. Identical files are stored once; the limit is 4 GiB of distinct content. Archives from the older JSON format (up to 100 MiB) can still be imported.
 - `POST /api/projects/import-legacy` copies available old history into a dedicated project and reports skipped entries.
 
 ### GET `/api/video/:id/status`
