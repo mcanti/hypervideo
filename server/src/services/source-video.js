@@ -1,14 +1,15 @@
 /**
- * A recap of an existing video: Gemini watches it and says which ideas matter
- * and which moments show them. The approach follows bradautomates/claude-video:
- * a YouTube link goes to Gemini as it is, a local file is uploaded and deleted.
+ * A recap of an existing video: which ideas matter and which moments show them.
+ * The video itself never leaves this machine: Gemini receives only still frames
+ * chosen locally and a transcript made locally (see source-frames.js and
+ * transcription.js).
  */
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
-import { Readable } from 'node:stream';
 
 const API = 'https://generativelanguage.googleapis.com';
 const MODEL = 'gemini-3.5-flash';
+// About 260 tokens a frame; on-screen titles stay readable.
+const FRAME_RESOLUTION = 'MEDIA_RESOLUTION_LOW';
+const MAX_TRANSCRIPT = 200_000;
 export const CLIP_MIN = 2, CLIP_MAX = 8, REUSE_SECONDS = 60, REUSE_SHARE = 0.25;
 const RETRY_STATUS = new Set([429, 500, 502, 503]);
 const problem = (status, message) => Object.assign(new Error(message), { status, expose: true });
@@ -69,76 +70,60 @@ export function usableMoments(moments, duration, limit = 12) {
 }
 
 /* ---- Gemini ---- */
-async function call(url, options, attempt = 0) {
+async function call(url, body, attempt = 0) {
   let response;
-  try { response = await fetch(url, { ...options, signal: AbortSignal.timeout(options.timeout || 120_000), headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, ...options.headers } }); }
+  try { response = await fetch(url, { method: 'POST', headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(280_000) }); }
   catch { throw problem(502, 'Gemini nu răspunde. Încearcă din nou.'); }
-  if (RETRY_STATUS.has(response.status) && attempt < 2 && !options.once) {
+  if (RETRY_STATUS.has(response.status) && attempt < 2) {
     await new Promise(resolve => setTimeout(resolve, 3000 * (attempt + 1) ** 2));
-    return call(url, options, attempt + 1);
+    return call(url, body, attempt + 1);
   }
   if (response.status === 429) throw problem(429, 'Limita Gemini a fost atinsă. Încearcă mai târziu.');
-  if (!response.ok) throw problem(502, `Gemini a refuzat videoclipul (${response.status}): ${(await response.text().catch(() => '')).slice(0, 300)}`);
+  if (!response.ok) throw problem(502, `Gemini a refuzat cererea (${response.status}): ${(await response.text().catch(() => '')).slice(0, 300)}`);
   return response;
 }
 
-const SCHEMA = { type: 'object', required: ['title', 'summary', 'moments'], properties: {
-  title: { type: 'string' }, author: { type: 'string' }, language: { type: 'string' }, summary: { type: 'string' },
-  moments: { type: 'array', items: { type: 'object', required: ['idea', 'start', 'end', 'kind', 'shows'], properties: {
-    idea: { type: 'string' }, start: { type: 'string', description: 'MM:SS' }, end: { type: 'string', description: 'MM:SS' },
-    kind: { type: 'string', enum: ['clip', 'frame'] }, shows: { type: 'string' } } } },
+const STRING = { type: 'STRING' };
+const SCHEMA = { type: 'OBJECT', required: ['title', 'summary', 'moments'], properties: {
+  title: STRING, summary: STRING,
+  moments: { type: 'ARRAY', items: { type: 'OBJECT', required: ['idea', 'start', 'end', 'kind', 'shows'], properties: {
+    idea: STRING, start: STRING, end: STRING, kind: { type: 'STRING', enum: ['clip', 'frame'] }, shows: STRING } } },
 } };
 
 export const momentCount = seconds => Math.min(10, Math.max(4, Math.round(seconds / 8)));
 
-const analysisPrompt = (brief, seconds) => `You prepare a ${seconds}-second recap video of the video above.
+const analysisPrompt = (brief, seconds, hasTranscript) => `You prepare a ${seconds}-second recap video of a longer video. You do not get the video: you get still frames from it, each preceded by its time, ${hasTranscript ? 'and the transcript of its speech, with times' : 'and no transcript because it has no speech'}.
 The person's request (follow its focus, language and wishes):
 """
 ${String(brief).slice(0, 4000)}
 """
-Return the title and author of the source video, a faithful summary of at most 120 words, and ${momentCount(seconds)} main points spread over the whole video, in order.
-For each point give "idea" (one or two sentences), and the moment of ${CLIP_MIN} to ${CLIP_MAX} seconds whose picture illustrates it best: start and end as MM:SS, kind "clip" when movement matters or "frame" for a still such as a chart, screen or title, and "shows" saying exactly what is visible then.
-Write "summary" and "idea" in the language of the request. State only what the video says or shows; never invent facts or timestamps.`;
+Return the title the video seems to have, a faithful summary of at most 120 words, and ${momentCount(seconds)} main points spread over the whole material, in order.
+For each point give "idea" (one or two sentences), and the moment of ${CLIP_MIN} to ${CLIP_MAX} seconds whose picture illustrates it best, close to a frame that shows it: start and end as MM:SS (or H:MM:SS), kind "clip" when movement matters (a person acting, a demonstration) or "frame" for a still such as a chart, screen or title, and "shows" saying exactly what is visible in that frame.
+Write "summary" and "idea" in the language of the request. State only what the frames show or the transcript says; never invent facts or times.`;
 
-/** `video` is `{uri}` for YouTube, or an uploaded file with its `mimeType`. */
-export async function analyzeVideo(video, { brief, seconds }) {
+/**
+ * `frames` are `{t, data}` JPEGs and `transcript` timed segments. This is all
+ * Gemini receives, so the cost follows the number of frames.
+ */
+export async function analyzeVideo({ frames, transcript = [], brief, seconds }) {
   if (!process.env.GEMINI_API_KEY) throw problem(503, 'GEMINI_API_KEY nu este configurată.');
-  const response = await call(`${API}/v1beta/interactions`, {
-    method: 'POST', timeout: 600_000, headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: MODEL,
-      input: [{ type: 'video', uri: video.uri, ...(video.mimeType ? { mime_type: video.mimeType } : {}), processing: 'agentic' }, { type: 'text', text: analysisPrompt(brief, seconds) }],
-      response_format: { type: 'text', mime_type: 'application/json', schema: SCHEMA },
-    }),
-  });
+  const speech = transcript.map(segment => `[${clock(segment.start)}] ${segment.text}`).join('\n').slice(0, MAX_TRANSCRIPT);
+  const parts = [{ text: analysisPrompt(brief, seconds, !!speech) },
+    ...frames.flatMap(frame => [{ text: `[frame ${clock(frame.t)}]` }, { inlineData: { mimeType: 'image/jpeg', data: frame.data.toString('base64') } }]),
+    ...(speech ? [{ text: `Transcript:\n${speech}` }] : [])];
+  const response = await call(`${API}/v1beta/models/${MODEL}:generateContent`, JSON.stringify({
+    contents: [{ role: 'user', parts }],
+    generationConfig: { responseMimeType: 'application/json', responseSchema: SCHEMA, mediaResolution: FRAME_RESOLUTION },
+  }));
   const data = await response.json();
-  const answer = (data.steps || []).filter(step => step.type === 'model_output').flatMap(step => step.content || []).map(part => part.text || '').join('');
+  const answer = (data.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('');
   let parsed;
   try { parsed = JSON.parse(answer.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')); }
   catch { throw problem(502, 'Gemini nu a întors o analiză care poate fi citită. Încearcă din nou.'); }
+  const usage = data.usageMetadata || {};
+  const images = usage.promptTokensDetails?.find(item => item.modality === 'IMAGE')?.tokenCount ?? null;
   return {
-    title: text(parsed.title, 200), author: text(parsed.author, 120), language: text(parsed.language, 40),
-    summary: text(parsed.summary, 1500), moments: Array.isArray(parsed.moments) ? parsed.moments : [], tokens: data.usage?.total_tokens ?? null,
+    title: text(parsed.title, 200), summary: text(parsed.summary, 1500), moments: Array.isArray(parsed.moments) ? parsed.moments : [],
+    tokens: { total: usage.totalTokenCount ?? null, input: usage.promptTokenCount ?? null, images },
   };
-}
-
-/** Upload a local video for analysis. Returns it with `remove()`, to be called afterwards. */
-export async function uploadVideo(file, mimeType, { pollMs = 3000, maxPolls = 300 } = {}) {
-  const { size } = await fsp.stat(file);
-  const start = await call(`${API}/upload/v1beta/files`, { method: 'POST', body: JSON.stringify({ file: { display_name: 'www2video-source' } }), headers: {
-    'X-Goog-Upload-Protocol': 'resumable', 'X-Goog-Upload-Command': 'start', 'X-Goog-Upload-Header-Content-Length': String(size), 'X-Goog-Upload-Header-Content-Type': mimeType, 'Content-Type': 'application/json' } });
-  const session = start.headers.get('x-goog-upload-url');
-  if (!session) throw problem(502, 'Videoclipul nu a putut fi trimis la Gemini.');
-  const sent = await call(session, { method: 'POST', once: true, timeout: 900_000, duplex: 'half', body: Readable.toWeb(fs.createReadStream(file)), headers: { 'Content-Length': String(size), 'X-Goog-Upload-Offset': '0', 'X-Goog-Upload-Command': 'upload, finalize' } });
-  let info = (await sent.json()).file;
-  const remove = () => call(`${API}/v1beta/${info.name}`, { method: 'DELETE', once: true }).catch(err => console.warn('[source] uploaded video not deleted (it expires in 48h):', err.message));
-  for (let poll = 0; info?.state === 'PROCESSING' && poll < maxPolls; poll++) {
-    await new Promise(resolve => setTimeout(resolve, pollMs));
-    info = await (await call(`${API}/v1beta/${info.name}`, { method: 'GET' })).json();
-  }
-  if (info?.state !== 'ACTIVE') {
-    if (info?.name) await remove();
-    throw problem(502, 'Gemini nu a putut procesa videoclipul încărcat.');
-  }
-  return { uri: info.uri, mimeType: info.mimeType || mimeType, remove };
 }

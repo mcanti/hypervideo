@@ -8,9 +8,11 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from align_narration import align_file
+from transcribe_audio import transcribe_file
 
 MAX_BODY = 140 * 1024 * 1024
 lock = threading.Lock()  # Models are memory hungry; serialize access and model changes.
+LANGUAGE = '[a-z]{2,3}'
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self, status, value):
@@ -28,7 +30,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {'error': 'Not found'})
 
     def do_POST(self):
-        if self.path != '/align':
+        if self.path not in ('/align', '/transcribe'):
             self.reply(404, {'error': 'Not found'})
             return
         filename = None
@@ -39,8 +41,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             body = json.loads(self.rfile.read(size))
             transcript, language = body.get('transcript'), body.get('language')
-            if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 30000 or not isinstance(language, str) or not re.fullmatch('[a-z]{2,3}', language):
-                self.reply(400, {'error': 'Invalid transcript or language'})
+            if self.path == '/align':
+                if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 30000 or not isinstance(language, str) or not re.fullmatch(LANGUAGE, language):
+                    self.reply(400, {'error': 'Invalid transcript or language'})
+                    return
+            elif language is not None and (not isinstance(language, str) or not re.fullmatch(LANGUAGE, language)):
+                self.reply(400, {'error': 'Invalid language'})
                 return
             audio = base64.b64decode(body.get('audio', ''), validate=True)
             if not audio or len(audio) > 100 * 1024 * 1024:
@@ -50,6 +56,11 @@ class Handler(BaseHTTPRequestHandler):
                 filename = f.name
                 f.write(audio)
             del audio, body
+            if self.path == '/transcribe':
+                with lock:
+                    result = transcribe_file(filename, language)
+                self.reply(200, result)
+                return
             with lock:
                 words = align_file(filename, transcript, language)
             if not words:
@@ -61,8 +72,8 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass
         except Exception as err:
-            print(f'Alignment failed: {err}', flush=True)
-            self.reply(503, {'error': 'Alignment failed; check worker logs and model availability'})
+            print(f'{self.path} failed: {err}', flush=True)
+            self.reply(503, {'error': 'Speech processing failed; check worker logs and model availability'})
         finally:
             if filename:
                 try:

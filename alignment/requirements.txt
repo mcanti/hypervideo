@@ -1,6 +1,9 @@
-# WhisperX is installed separately with --no-deps: only its forced-alignment
-# dependencies are required; transcription and diarization are not used.
+# WhisperX is installed separately with --no-deps: only what is used is listed.
+# Alignment uses it directly; transcription uses faster-whisper, the engine
+# under it, without WhisperX's speaker and voice-activity models.
 numpy==2.2.6
 pandas==2.2.3
 nltk==3.9.1
 transformers==4.49.0
+faster-whisper==1.1.1
+ctranslate2==4.4.0

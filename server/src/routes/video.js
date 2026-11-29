@@ -25,8 +25,8 @@ import { saveSiteMaterials } from '../services/site-materials.js';
 import { describeScenes } from '../services/scene-editor.js';
 import { videoFileName } from '../services/download-name.js';
 import { renderOptions, resolutionPreset } from '../services/render-options.js';
-import { findVideoLink, findVideoAsset } from '../services/source-video.js';
-import { prepareSummary, summaryPrompt, addCredit } from '../services/source-summary.js';
+import { findVideoLink, findVideoAsset, parseTime } from '../services/source-video.js';
+import { prepareSummary, summaryPrompt, addCredit, FRAME_LIMITS } from '../services/source-summary.js';
 import { writeScript, applyNarration, readScript, ensureNarration } from '../services/narration-script.js';
 
 const router = Router();
@@ -138,6 +138,15 @@ async function sourceVideoOf(prompt, projectId) {
   return asset ? { assetId: asset.id } : null;
 }
 
+/** The part of the source to analyse (`mm:ss`, either end optional) and the frame limit. */
+function sourceChoices(options) {
+  const [from, to] = [options.sourceFrom, options.sourceTo].map(value => typeof value === 'string' ? value.trim() : '');
+  const start = from ? parseTime(from) : 0, end = to ? parseTime(to) : null;
+  if (start === null || (to && end === null) || (end !== null && end <= start)) throw Object.assign(new Error('Interval invalid. Scrie timpii ca mm:ss, cu sfârșitul după început.'), { status: 400 });
+  const frames = Number(options.sourceFrames);
+  return { range: from || to ? { start, end } : null, maxFrames: FRAME_LIMITS.includes(frames) ? frames : FRAME_LIMITS.at(-1) };
+}
+
 // The title shown before generating, from YouTube's public embed information.
 router.get('/source-info', async (req, res) => {
   const link = findVideoLink(req.query.url);
@@ -166,6 +175,7 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
     const sourceVideo = await sourceVideoOf(prompt, options.projectId);
     if (sourceVideo && !options.projectId) return res.status(400).json({ error: 'A project is required for a video summary.' });
     if (sourceVideo && options.sourceRights !== true) return res.status(400).json({ error: 'Confirmă că ai dreptul să folosești secvențe din videoclipul sursă.' });
+    const choices = sourceVideo ? sourceChoices(options) : null;
     // A recap needs room for its points.
     const duration = Math.min(Math.max(parseInt(options.duration) || 10, sourceVideo ? 30 : 1), 120);
     const audioPrompt = options.audioPrompt || '';
@@ -193,7 +203,7 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
     await saveAndClose(db);
     pendingVersion = null;
 
-    void runQueued(videoId, () => generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, sourceVideo, tts_voice: voiceName, version }));
+    void runQueued(videoId, () => generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, sourceVideo: sourceVideo && { ...sourceVideo, ...choices }, tts_voice: voiceName, version }));
 
     res.status(202).json({
       videoId,
@@ -800,14 +810,14 @@ async function generateInBackground(videoId, prompt, options) {
       const source = options.sourceVideo.url ? { url: options.sourceVideo.url }
         : uploaded && { asset: uploaded, file: path.join(projectDir(projectId), 'versions', versionId, 'assets', uploaded.id) };
       if (!source) throw new Error('Videoclipul sursă lipsește din versiune.');
-      summary = await prepareSummary({ projectId, source, brief: prompt, seconds: duration,
+      summary = await prepareSummary({ projectId, source, brief: prompt, seconds: duration, range: options.sourceVideo.range, maxFrames: options.sourceVideo.maxFrames,
         onProgress: (message, pct) => updateProgress(videoId, 'source_video', message, pct) });
       const footage = summary.moments.map(moment => moment.asset.id);
       options.version = await reviseVersion(options.version, { assetIds: footage });
       options.requiredAssetIds = [...(options.requiredAssetIds || []), ...footage];
       const reference = options.sourceVideo.found || new RegExp(`@\\[[^\\]]*\\]\\(${options.sourceVideo.assetId}\\)`, 'g');
       enrichedPrompt = `${enrichedPrompt.replaceAll(reference, '(videoul sursă)')}\n\n${summaryPrompt(summary)}`;
-      await updateDebug(videoId, { source_video: { url: summary.url, title: summary.title, tokens: summary.tokens, moments: summary.moments.map(({ idea, kind, start, end }) => ({ idea, kind, start, end })) } });
+      await updateDebug(videoId, { source_video: { url: summary.url, title: summary.title, consumption: summary.consumption, moments: summary.moments.map(({ idea, kind, start, end }) => ({ idea, kind, start, end })) } });
     }
 
     await updateProgress(videoId, 'initializing', '📁 Se pregătește proiectul...', 8);

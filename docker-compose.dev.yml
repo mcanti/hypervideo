@@ -70,6 +70,7 @@ services:
     volumes:
       - ./alignment/server.py:/app/server.py:ro
       - ./scripts/align-narration.py:/app/align_narration.py:ro
+      - ./scripts/transcribe-audio.py:/app/transcribe_audio.py:ro
       - dev-models:/models
 
 volumes:

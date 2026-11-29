@@ -16,7 +16,14 @@ def align_file(path, transcript, language):
         seen.append((path, f.read(), transcript, language))
     return [{'text': transcript, 'start': 0.1, 'end': 0.5}]
 
+heard = []
+def transcribe_file(path, language=None):
+    with open(path, 'rb') as f:
+        heard.append((path, f.read(), language))
+    return {'language': language or 'en', 'segments': [{'start': 0.0, 'end': 1.5, 'text': 'hello'}]}
+
 sys.modules['align_narration'] = types.SimpleNamespace(align_file=align_file)
+sys.modules['transcribe_audio'] = types.SimpleNamespace(transcribe_file=transcribe_file)
 spec = importlib.util.spec_from_file_location('align_server', Path(__file__).with_name('server.py'))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -34,9 +41,9 @@ class WorkerTest(unittest.TestCase):
         cls.server.server_close()
         cls.thread.join()
 
-    def request(self, payload):
+    def request(self, payload, path='/align'):
         connection = HTTPConnection('127.0.0.1', self.server.server_port, timeout=5)
-        connection.request('POST', '/align', json.dumps(payload), {'Content-Type': 'application/json'})
+        connection.request('POST', path, json.dumps(payload), {'Content-Type': 'application/json'})
         response = connection.getresponse()
         result = response.status, json.loads(response.read())
         connection.close()
@@ -49,6 +56,16 @@ class WorkerTest(unittest.TestCase):
         path, audio, transcript, language = seen[-1]
         self.assertEqual((audio, transcript, language), (b'audio', 'salut', 'ro'))
         self.assertFalse(os.path.exists(path))
+
+    def test_transcribes_audio_without_a_given_language(self):
+        status, result = self.request({'audio':base64.b64encode(b'speech').decode()}, '/transcribe')
+        self.assertEqual(status, 200)
+        self.assertEqual(result['segments'][0]['text'], 'hello')
+        path, audio, language = heard[-1]
+        self.assertEqual((audio, language), (b'speech', None))
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.request({'audio':'YQ==','language':'../x'}, '/transcribe')[0], 400)
+        self.assertEqual(self.request({'audio':''}, '/transcribe')[0], 400)
 
     def test_rejects_malformed_audio_and_language(self):
         self.assertEqual(self.request({'audio':'%%%','transcript':'test','language':'ro'})[0], 400)
