@@ -13,7 +13,7 @@ def _load(device):
     # int8_float32 is the compact format that older cards (Pascal) can run too.
     compute = os.environ.get('WHISPER_COMPUTE_TYPE') or 'int8_float32' if device == 'cuda' else 'int8'
     return WhisperModel(os.environ.get('WHISPER_MODEL') or 'small', device=device, compute_type=compute,
-                        cpu_threads=int(os.environ.get('WHISPER_THREADS') or min(os.cpu_count() or 4, 8)))
+                        cpu_threads=int(os.environ.get('WHISPER_THREADS') or min(os.cpu_count() or 4, 4)))
 
 
 def _run(model, audio_path, language, device):

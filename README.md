@@ -227,16 +227,30 @@ Limite: ce desenează un script (conținutul unui canvas 3D) se editează doar c
 
 ## Video-sumar dintr-un video
 
-Un link YouTube în brief (sau un clip din „Materiale” menționat cu `@`, într-un brief care cere un sumar) produce un video-sumar. Utilizatorul confirmă că are dreptul să folosească secvențele. Abordarea urmează [bradautomates/claude-video](https://github.com/bradautomates/claude-video) (MIT):
+Un link YouTube în brief (sau un clip din „Materiale” menționat cu `@`, într-un brief care cere un sumar) produce un video-sumar. Utilizatorul confirmă că are dreptul să folosească secvențele. Videoclipul este prelucrat local; ideea de pornire este [bradautomates/claude-video](https://github.com/bradautomates/claude-video) (MIT).
 
-1. `yt-dlp` citește titlul și durata (maximum 60 de minute, fără transmisiuni live).
-2. Gemini urmărește videoclipul (linkul direct; un fișier încărcat este trimis prin Files API și șters apoi) și alege ideile și momentele.
-3. Videoclipul este descărcat (doar imagine, maximum 720p și 500 MB), `ffmpeg` decupează clipurile și cadrele, iar descărcarea se șterge. Clipurile au cel mult 8 s, în total cel mult 60 s și 25% din sursă; restul momentelor devin cadre.
-4. Materialele intră în proiect, compoziția și narațiunea se scriu din sumar, iar sursa este afișată pe ecran.
+1. `yt-dlp` citește titlul și durata, apoi descarcă videoclipul (maximum 720p, cu pista de sunet originală) sau doar intervalul cerut. Un fișier încărcat nu se descarcă.
+2. `ffmpeg` alege cadrele: la schimbările de scenă, completate în pauzele lungi, fără duplicate (JPEG de 512 px, cel mult 40, 70 sau 100).
+3. Serviciul `alignment` transcrie sunetul local cu faster-whisper, motorul folosit de WhisperX.
+4. Gemini primește **doar cadrele și transcriptul**, nu videoclipul, nu fișierul și nu linkul, și alege ideile și momentele.
+5. `ffmpeg` decupează clipurile și cadrele alese, iar descărcarea se șterge. Clipurile au cel mult 8 s, în total cel mult 60 s și 25% din partea analizată; restul momentelor devin cadre.
+6. Compoziția și narațiunea se scriu din sumar (numai text), iar sursa este afișată pe ecran.
 
-Aceeași cerere (video, durată, brief) refolosește analiza și materialele. Codul: `server/src/services/source-video.js`, `source-footage.js`, `source-summary.js`.
+**Control asupra costului:** în caseta „Video-sumar” alegi intervalul („De la” / „Până la”, ca `mm:ss`) și numărul de cadre. Un cadru costă aproximativ 260 de tokeni Gemini. Consumul real (cadre, tokeni, MB descărcați, interval) apare sub previzualizare, la „Analiza sursei”. Se analizează cel mult 60 de minute odată, dintr-un videoclip de cel mult 12 ore; transmisiunile în direct sunt refuzate.
 
-**`yt-dlp`** este instalat în imaginea Docker, cu versiunea din `ARG YTDLP_VERSION`. YouTube se schimbă des: dacă descărcările eșuează, ridică versiunea și reconstruiește (`docker compose -f docker-compose.dev.yml up --build`). YouTube poate bloca serverele din centre de date; atunci încarcă fișierul în „Materiale” (maximum 100 MB) sau setează `YTDLP_COOKIES_FILE`. În afara Docker trebuie un `yt-dlp` recent în `PATH` (sau `YTDLP_PATH`).
+Aceeași cerere (video, interval, număr de cadre, durată, brief) refolosește analiza și materialele. Codul: `server/src/services/source-video.js`, `source-footage.js`, `source-frames.js`, `transcription.js`, `source-summary.js`, `scripts/transcribe-audio.py`.
+
+**Transcriere:** modelul implicit este `small` (`WHISPER_MODEL`), descărcat la prima folosire în volumul modelelor (aproximativ 500 MB). Pe CPU, 10 minute de vorbire au durat aproximativ 3 minute (i7-9850H); `base` este mai rapid și mai puțin precis. Dezvoltarea și producția au nevoie de serviciul `alignment` reconstruit.
+
+**Placă NVIDIA (numai local, WSL2):** `docker-compose.gpu.yml` rulează transcrierea pe GPU, fără NVIDIA container toolkit și fără drepturi de root (folosește `/dev/dxg` și `/usr/lib/wsl`). Dacă placa nu poate fi folosită, transcrierea continuă pe CPU. Pe o Quadro P620 (4 GB), aceleași 10 minute au durat 70 s. `docker-compose.prod.yml` nu folosește acest fișier.
+
+```bash
+docker compose -f docker-compose.dev.yml -f docker-compose.gpu.yml up -d --build
+```
+
+Folosește ambele fișiere la fiecare `up`; fără al doilea, serviciul revine pe CPU.
+
+**`yt-dlp`** este instalat în imaginea Docker, cu versiunea din `ARG YTDLP_VERSION`. YouTube se schimbă des: dacă descărcările eșuează, ridică versiunea și reconstruiește (`docker compose -f docker-compose.dev.yml up --build`). YouTube poate bloca serverele din centre de date; atunci încarcă fișierul în „Materiale” (maximum 100 MB) sau setează `YTDLP_COOKIES_FILE`. În afara Docker trebuie un `yt-dlp` recent în `PATH` (sau `YTDLP_PATH`). Descărcarea unui interval transferă mai puțin, dar poate dura mai mult decât descărcarea întreagă.
 
 Termenii YouTube nu permit descărcarea fără drept de folosire; confirmarea din interfață nu înlocuiește acest drept.
 
@@ -252,7 +266,7 @@ Editorul de narare folosește înregistrarea originală, un timeline nedistructi
 
 În editor poți ancora marginile scenelor la începutul sau sfârșitul unui cuvânt. Când un cuvânt este eliminat, ancora păstrează ultimul timp și cere confirmare. Ajustarea automată mută doar tween-urile GSAP directe asociate exclusiv scenei; verifică manual animațiile imbricate, mixte sau neidentificabile în previzualizare.
 
-Docker Compose construiește și pornește automat un serviciu intern `alignment`, separat de imaginea Alpine, cu WhisperX 3.4.2 și PyTorch CPU. Nu expune un port extern; aplicația îi trimite audio-ul și transcriptul. Modelele descărcate sunt păstrate în volumul `www2video-models`. Prima cerere pentru o limbă necesită conexiune la internet, descărcarea modelului și mai mult timp; pentru română WhisperX folosește implicit `gigant/romanian-wav2vec2`. Pregătește câțiva GB de spațiu și RAM pentru model și inferența CPU; înregistrările lungi pot necesita mai multă memorie și timp. O singură aliniere este procesată la un moment dat. Dacă serviciul sau modelul nu este disponibil, endpointul returnează eroare 503 și nu inventează timpi; subtitrările pot fi introduse manual.
+Docker Compose construiește și pornește automat un serviciu intern `alignment`, separat de imaginea Alpine, cu WhisperX 3.4.2 și PyTorch CPU (și faster-whisper, pentru transcrierea video-sumarului). Nu expune un port extern; aplicația îi trimite audio-ul și transcriptul. Modelele descărcate sunt păstrate în volumul `www2video-models`. Prima cerere pentru o limbă necesită conexiune la internet, descărcarea modelului și mai mult timp; pentru română WhisperX folosește implicit `gigant/romanian-wav2vec2`. Pregătește câțiva GB de spațiu și RAM pentru model și inferența CPU; înregistrările lungi pot necesita mai multă memorie și timp. O singură aliniere este procesată la un moment dat. Dacă serviciul sau modelul nu este disponibil, endpointul returnează eroare 503 și nu inventează timpi; subtitrările pot fi introduse manual.
 
 Pentru dezvoltare, poți porni același worker separat:
 
