@@ -152,8 +152,10 @@ Poll generation progress.
 Serve composition HTML for iframe preview.
 
 ### POST `/api/video/:id/render`
-Trigger MP4 render from a composition_ready composition.
-→ `202` with `status: "rendering"`
+Trigger MP4 render from a ready composition; a finished video can be rendered again.
+Optional JSON body: `fps` (24, 25, 30, 50, 60; default 30), `quality` (`draft` default, `looks`, `delivery`), `scale` (1 default, 2 or 3 when the renderer has a preset of that size).
+→ `202` with `status: "rendering"`; progress reports the current frame.
+A failed render leaves the version as it was, with the reason in `warnings`. A render is stopped only if its progress does not change for 20 minutes (hard limit: 4 hours).
 
 ### GET `/api/video/:id/download`
 Download the final MP4 video.

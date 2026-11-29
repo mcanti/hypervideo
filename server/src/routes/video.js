@@ -24,6 +24,7 @@ import { rewriteBrief, planSurprise, gatherStock, surpriseBrief, useMaterials } 
 import { saveSiteMaterials } from '../services/site-materials.js';
 import { describeScenes } from '../services/scene-editor.js';
 import { videoFileName } from '../services/download-name.js';
+import { renderOptions, resolutionPreset } from '../services/render-options.js';
 import { writeScript, applyNarration, readScript, ensureNarration } from '../services/narration-script.js';
 
 const router = Router();
@@ -352,7 +353,7 @@ function statusPayload(video) {
     compositionUrl: viewable ? `/api/video/${video.id}/composition` : null,
     downloadUrl: video.status === 'ready' ? `/api/video/${video.id}/download` : null,
     error: video.error,
-    warnings: [['audio', debugInfo?.audio_error], ['3d', debugInfo?.three_error]]
+    warnings: [['render', viewable ? video.error : null], ['audio', debugInfo?.audio_error], ['3d', debugInfo?.three_error]]
       .filter(([, message]) => message).map(([type, message]) => ({ type, message })),
     createdAt: video.created_at,
   };
@@ -499,29 +500,52 @@ router.post('/:id/render', async (req, res) => {
     }
     if (!video.composition_path) { db.close(); return res.status(400).json({ error: 'No composition path' }); }
 
-    const renderProgress = JSON.stringify({ step: 'rendering_video', message: '🎬 Se generează videoclipul...', pct: 50 });
+    let options;
+    try {
+      options = renderOptions(req.body, video.quality);
+      if (options.scale > 1) options.resolution = resolutionPreset(await fs.readFile(path.join(video.composition_path, 'index.html'), 'utf8'), options.scale);
+    } catch (err) { db.close(); return res.status(err.status || 500).json({ error: err.message }); }
+
+    const initial = { step: 'rendering_video', message: '🎬 Se pregătește randarea...', pct: 2 };
+    const renderProgress = JSON.stringify(initial);
 
     // The status check and transition share one database lease, so two render
     // requests cannot both start work for the same composition.
-    db.run("UPDATE videos SET status = 'rendering', progress = ?, updated_at = datetime('now') WHERE id = ?", [renderProgress, video.id]);
+    db.run("UPDATE videos SET status = 'rendering', error = NULL, progress = ?, updated_at = datetime('now') WHERE id = ?", [renderProgress, video.id]);
     await saveAndClose(db);
 
     // Start render in background
-    renderInBackground(video.id, video.composition_path, video.quality || 'draft');
+    renderInBackground(video.id, video.composition_path, options);
 
-    res.status(202).json({
-      videoId: video.id,
-      status: 'rendering',
-      progress: { step: 'rendering_video', message: '🎬 Se generează videoclipul...', pct: 50 },
-    });
+    res.status(202).json({ videoId: video.id, status: 'rendering', progress: initial });
   } catch (err) {
     console.error('[render] error:', err.message);
     res.status(500).json({ error: err.message });
   }
 });
 
+/** What the renderer reports, in words for the progress screen. */
+function renderMessage(step) {
+  const frame = /(streaming|capturing|encoding) frame (\d+)\/(\d+)/i.exec(step);
+  if (frame) return `${/encoding/i.test(frame[1]) ? '📦 Se codează' : '🎬 Se randează'} cadrul ${frame[2]} din ${frame[3]}`;
+  return /assembl|complete|mux|final/i.test(step) ? '📦 Se finalizează...' : '🎬 Se pregătește randarea...';
+}
+
+/**
+ * A failed render leaves the composition as it was, so it can be tried again;
+ * an earlier MP4 of the same version stays available.
+ */
+async function renderFailed(videoId, message) {
+  const db = await getDb();
+  const video = queryOne(db, 'SELECT render_path FROM videos WHERE id = ?', [videoId]);
+  const status = video?.render_path && existsSync(video.render_path) ? 'ready' : 'composition_ready';
+  db.run("UPDATE videos SET status = ?, error = ?, progress = ?, updated_at = datetime('now') WHERE id = ?",
+    [status, message, JSON.stringify({ step: 'render_failed', message: 'Randarea nu a reușit.', pct: status === 'ready' ? 100 : 45 }), videoId]);
+  await saveAndClose(db);
+}
+
 // Background render — takes existing composition and renders MP4
-async function renderInBackground(videoId, compositionPath, quality) {
+async function renderInBackground(videoId, compositionPath, { quality, fps, scale, resolution }) {
   try {
     const { HyperFramesEngine } = await import('../services/hyperframes.js');
     const engine = new HyperFramesEngine(compositionPath);
@@ -529,47 +553,35 @@ async function renderInBackground(videoId, compositionPath, quality) {
     // Rendering without a voice that should be there would be a silent failure.
     try { await restoreVoice(videoId, compositionPath); }
     catch (err) { throw new Error(`Vocea nu a putut fi generată: ${err.message}`); }
-    await updateProgress(videoId, 'rendering_video', '🎬 Se generează videoclipul...', 50);
+    // Progress writes are spaced out and kept in order, ahead of the final state.
+    let writing = Promise.resolve(), shown = '', shownAt = 0;
+    const onProgress = ({ percent, step }) => {
+      const message = renderMessage(step);
+      if (message === shown || Date.now() - shownAt < 2000) return;
+      shown = message; shownAt = Date.now();
+      writing = writing.then(() => updateProgress(videoId, 'rendering_video', message, percent));
+    };
+    const renderResult = await engine.render({ quality, fps, resolution, onProgress });
+    await writing;
 
-    const renderResult = await engine.render({ quality: quality || 'draft' });
+    if (!renderResult.ok) throw new Error(renderResult.error || 'Render failed');
 
-    await updateProgress(videoId, 'finalizing', '📦 Se finalizează...', 95);
-    if (renderResult.ok) await updateDebug(videoId, { lint: await engine.lint() });
-
+    await updateProgress(videoId, 'finalizing', '📦 Se finalizează...', 99);
+    await updateDebug(videoId, { lint: await engine.lint() });
     let renderPath = renderResult.outputPath;
-    if (renderResult.ok && path.resolve(compositionPath).startsWith(studioRoot() + path.sep)) {
+    if (path.resolve(compositionPath).startsWith(studioRoot() + path.sep)) {
       renderPath = path.join(path.dirname(compositionPath), 'render.mp4');
       await fs.copyFile(renderResult.outputPath, renderPath);
     }
+    await updateDebug(videoId, { render: { ok: true, path: renderPath, fps, quality, scale } });
     const db = await getDb();
-    if (renderResult.ok) {
-      let debugMerged = {};
-      try {
-        const s2 = db.prepare('SELECT debug_info FROM videos WHERE id = ?');
-        s2.bind([videoId]);
-        if (s2.step()) debugMerged = JSON.parse(s2.getAsObject().debug_info || '{}');
-        s2.free();
-      } catch {}
-      debugMerged.render = { ok: true, path: renderPath };
-      debugMerged._updated = new Date().toISOString();
-      db.run('UPDATE videos SET debug_info = ? WHERE id = ?', [JSON.stringify(debugMerged), videoId]);
-      const doneProgress = JSON.stringify({ step: 'ready', message: '✅ Video gata!', pct: 100 });
-      db.run(`UPDATE videos SET status = 'ready', render_path = ?, progress = ?, updated_at = datetime('now') WHERE id = ?`,
-        [renderPath, doneProgress, videoId]);
-    } else {
-      const failProgress = JSON.stringify({ step: 'failed', message: renderResult.error || 'Render failed', pct: 0 });
-      db.run(`UPDATE videos SET status = 'failed', error = ?, progress = ?, updated_at = datetime('now') WHERE id = ?`,
-        [renderResult.error || 'Render failed', failProgress, videoId]);
-    }
+    db.run("UPDATE videos SET status = 'ready', render_path = ?, progress = ?, updated_at = datetime('now') WHERE id = ?",
+      [renderPath, JSON.stringify({ step: 'ready', message: '✅ Video gata!', pct: 100 }), videoId]);
     await saveAndClose(db);
   } catch (err) {
-    try {
-      const failProgress = JSON.stringify({ step: 'failed', message: err.message, pct: 0 });
-      const db = await getDb();
-      db.run(`UPDATE videos SET status = 'failed', error = ?, progress = ?, updated_at = datetime('now') WHERE id = ?`,
-        [err.message, failProgress, videoId]);
-      await saveAndClose(db);
-    } catch {}
+    console.error('[render] failed:', err.message);
+    try { await renderFailed(videoId, err.message); }
+    catch (inner) { console.error('[render] the failure could not be saved:', inner.message); }
   }
 }
 

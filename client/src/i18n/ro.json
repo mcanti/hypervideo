@@ -42,7 +42,8 @@
     "website_url_placeholder": "https://exemplu.ro",
     "subtitles": "Subtitrări",
     "generate": "Generează script",
-    "generating": "Se generează..."
+    "generating": "Se generează...",
+    "rendering": "Se randează MP4…"
   },
   "error": {
     "generation_failed": "Generare eșuată"
@@ -66,6 +67,7 @@
   },
   "preview": {
     "audio_missing": "Video fără narațiune audio:",
+    "render_failed": "Randarea MP4 nu a reușit:",
     "three_problem": "Scenele 3D pot apărea incomplet:",
     "composition_title": "Previzualizare compoziție",
     "open_new_tab": "Deschide în tab nou",

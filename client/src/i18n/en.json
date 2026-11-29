@@ -42,7 +42,8 @@
     "website_url_placeholder": "https://example.com",
     "subtitles": "Subtitles",
     "generate": "Generate script",
-    "generating": "Generating..."
+    "generating": "Generating...",
+    "rendering": "Rendering MP4…"
   },
   "error": {
     "generation_failed": "Generation failed"
@@ -66,6 +67,7 @@
   },
   "preview": {
     "audio_missing": "Video has no narration audio:",
+    "render_failed": "The MP4 render failed:",
     "three_problem": "The 3D scenes may be incomplete:",
     "composition_title": "Composition preview",
     "open_new_tab": "Open in new tab",

@@ -249,10 +249,11 @@ export default function Generator({ project = null, projectTitle = null, project
     startJob(`/api/video/${currentVersion.videoId}/surprise`, { projectId: project.id, parentVersionId: currentVersion.id }, { keepDraft: true });
   };
 
-  const handleRender = async () => {
+  // Without options the server renders with its defaults.
+  const handleRender = async options => {
     if (!videoId) return;
     setError(''); setStartingRender(true);
-    try { await send(`/api/video/${videoId}/render`); resubscribe(); }
+    try { await send(`/api/video/${videoId}/render`, options); resubscribe(); }
     catch (err) { setError(err.message); }
     finally { setStartingRender(false); }
   };
@@ -343,7 +344,7 @@ export default function Generator({ project = null, projectTitle = null, project
           {tabs.map(([name]) => <div className={styles.tabPanel} key={name} id={`panel-${name}`} role="tabpanel" aria-labelledby={`tab-${name}`} hidden={tab !== name}>{panels[name]}</div>)}
           {(tab === 'brief' || tab === 'narration') && <div className={styles.tabFooter}>
             <button type="button" onClick={handleGenerate} disabled={isBusy || !prompt.trim()} className={styles.btnGenerate}>
-              {isBusy ? <><Loader size={18} className={styles.btnSpin} /> {t('form.generating')}</> : <><Sparkles size={18} /> {videoId ? t('actions.generate_new') : t('form.generate')}</>}
+              {isBusy ? <><Loader size={18} className={styles.btnSpin} /> {t(mode === 'rendering' ? 'form.rendering' : 'form.generating')}</> : <><Sparkles size={18} /> {videoId ? t('actions.generate_new') : t('form.generate')}</>}
             </button>
           </div>}
         </div>

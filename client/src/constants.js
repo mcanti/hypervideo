@@ -31,6 +31,9 @@ export const GEMINI_VOICES = [
   { name: 'Zubenelgenubi', label: 'Male / Casual, laid-back and conversational' },
 ];
 
+/** Output sizes of the renderer; keep in step with server/src/services/render-options.js. */
+export const RENDER_SIZES = ['1920x1080', '1080x1920', '1080x1080', '2560x1440', '1440x2560', '1440x1440', '3840x2160', '2160x3840', '2160x2160'];
+
 export const RESOLUTIONS = [
   { value: '1280x720', label: '1280×720 (HD)' },
   { value: '1920x1080', label: '1920×1080 (Full HD)' },

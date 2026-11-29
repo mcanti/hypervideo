@@ -5,20 +5,9 @@ import { existsSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { normalizeCompositionDuration } from './composition-duration.js';
 import { prepareComposition } from './composition-prepare.js';
-import { findRoot, parseHtml } from './composition-html.js';
-import { usesThree } from './three-skills.js';
+import { runWithProgress } from './render-process.js';
 
 const RENDERS_DIR = process.env.RENDERS_DIR || '/app/server/renders';
-
-/** 3D is drawn on the CPU, so its time limit grows with the length and frame size. */
-export function renderTimeout(html) {
-  if (!usesThree(html)) return 300_000;
-  const root = findRoot(parseHtml(html).elements);
-  const seconds = Number(root?.attrs['data-duration']) || 120;
-  const pixels = (Number(root?.attrs['data-width']) || 1280) * (Number(root?.attrs['data-height']) || 720);
-  const scale = Math.max(1, pixels / (1280 * 720));
-  return Math.min(3_600_000, Math.max(300_000, Math.ceil(seconds * scale * 30_000)));
-}
 
 export class HyperFramesEngine {
   /**
@@ -103,7 +92,7 @@ export class HyperFramesEngine {
   /**
    * Render the composition
    */
-  async render({ quality = 'draft', fps = 30, variables = {} } = {}) {
+  async render({ quality = 'draft', fps = 30, resolution = null, variables = {}, onProgress } = {}) {
     // Normalize legacy projects too and apply the current watermark; both steps
     // are idempotent and keep the saved composition aligned with the output.
     const compositionPath = path.join(this.workDir, 'index.html');
@@ -120,6 +109,7 @@ export class HyperFramesEngine {
       '--output', outputPath,
       '--quality', quality,
       '--fps', String(fps),
+      ...(resolution ? ['--resolution', resolution] : []),
     ];
 
     const varsArg = Object.keys(variables).length > 0
@@ -128,21 +118,7 @@ export class HyperFramesEngine {
     args.push(...varsArg);
 
     try {
-      await new Promise((resolve, reject) => {
-        const proc = execFile('npx', args, {
-          stdio: 'pipe',
-          timeout: renderTimeout(normalized),
-          maxBuffer: 10 * 1024 * 1024,
-        }, (err, stdout, stderr) => {
-          if (err) {
-            // Keep the tail: the real failure is at the end of the CLI output
-            const out = `${stdout || ''}\n${stderr || ''}`.trim();
-            reject(new Error(out ? out.slice(-1500) : err.message));
-          } else {
-            resolve(stdout);
-          }
-        });
-      });
+      await runWithProgress('npx', args, { onProgress });
       return { ok: true, outputPath };
     } catch (e) {
       return {

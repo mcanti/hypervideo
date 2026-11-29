@@ -9,7 +9,6 @@ vi.mock('@google/generative-ai', () => ({
 }));
 const { usesThree, selectThreeSkills, threeGuide, threeEditGuide, trimSkill, SKILLS, THREE_MODULE } = await import('./three-skills.js');
 const { staticProblems, verifyThree } = await import('./three-check.js');
-const { renderTimeout } = await import('./hyperframes.js');
 const { composeFromPrompt } = await import('./composer.js');
 const { adjustComposition } = await import('./composition-adjust.js');
 
@@ -123,12 +122,5 @@ describe('checking 3D code', () => {
       expect(await verifyThree({ engine })).toEqual(['boom']);
       expect(await read()).toBe(page(good));
     }
-  });
-  it('gives 3D renders more time the longer and larger they are', () => {
-    expect(renderTimeout(flat)).toBe(300_000);
-    expect(renderTimeout(page(good, { duration: 5 }))).toBe(300_000);
-    expect(renderTimeout(page(good, { duration: 60 }))).toBe(1_800_000);
-    expect(renderTimeout(page(good, { duration: 40, width: 1920, height: 1080 }))).toBe(2_700_000);
-    expect(renderTimeout(page(good, { duration: 120, width: 3840, height: 2160 }))).toBe(3_600_000);
   });
 });

@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Copy, Download, ExternalLink, Film, Loader, Monitor, RotateCcw } from 'lucide-react';
 import { useTranslation } from '../i18n/useTranslation.jsx';
+import RenderButton from './RenderButton.jsx';
 import styles from './PreviewStage.module.css';
 
 const fmtTime = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const SAFE_MARGIN = 0.1;
+const WARNING_LABELS = { audio: 'preview.audio_missing', '3d': 'preview.three_problem', render: 'preview.render_failed' };
 const PROGRESS_LABELS = { fetching_website: 'progress.extracting', generating_composition: 'progress.generating_content', generating_audio: 'progress.generating_audio' };
 
 /** True when visible text crosses the safe-area guide inside the composition. */
@@ -32,13 +34,15 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
   const playerRef = useRef(null);
   const [scenes, setScenes] = useState([]);
   const [size, setSize] = useState(null);
+  // The MP4 may be larger than the composition, whose size the render options start from.
+  const [compositionSize, setCompositionSize] = useState(null);
   const [safeArea, setSafeArea] = useState(false);
   const [safeWarning, setSafeWarning] = useState(false);
   const [copied, setCopied] = useState(false);
   const isComposition = mode === 'preview_composition', isVideo = mode === 'preview';
   const hasPreview = isComposition || isVideo;
 
-  useEffect(() => { setSize(null); }, [videoId]);
+  useEffect(() => { setSize(null); setCompositionSize(null); }, [videoId]);
 
   // Scene list and real frame size come from the composition itself.
   useEffect(() => {
@@ -49,7 +53,7 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
       const doc = new DOMParser().parseFromString(html, 'text/html');
       const root = doc.querySelector('[data-composition-id]');
       const width = Number(root?.getAttribute('data-width')), height = Number(root?.getAttribute('data-height'));
-      if (width > 0 && height > 0) setSize({ width, height });
+      if (width > 0 && height > 0) { setSize(current => current || { width, height }); setCompositionSize({ width, height }); }
       // textContent would glue together words that a line break separates.
       doc.querySelectorAll('br').forEach(element => element.replaceWith(' '));
       setScenes([...doc.querySelectorAll('#root > .clip')].map((element, index) => ({
@@ -101,11 +105,11 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
       <header className={styles.bar}>
         <div className={styles.title}><strong>{title}</strong>{hasPreview && <small>{frame.width}×{frame.height}</small>}</div>
         <div className={styles.actions}>
-          {isComposition && <button type="button" className={styles.primary} onClick={onRender} disabled={startingRender}><Film size={14} /> {t('actions.render_mp4')}</button>}
+          {isComposition && <RenderButton size={compositionSize || formSize} busy={startingRender} onRender={onRender}><Film size={14} /> {t('actions.render_mp4')}</RenderButton>}
           {isVideo && <>
             <button type="button" className={styles.primary} onClick={download}><Download size={14} /> {t('actions.download_mp4')}</button>
             <button type="button" className={styles.button} onClick={copyUrl}>{copied ? <><Check size={14} /> {t('actions.copied')}</> : <><Copy size={14} /> {t('actions.copy_url')}</>}</button>
-            <button type="button" className={styles.button} onClick={onRender} disabled={startingRender} title={t('actions.render_again_hint')}><RotateCcw size={14} /> {t('actions.render_again')}</button>
+            <RenderButton secondary size={compositionSize || formSize} busy={startingRender} title={t('actions.render_again_hint')} onRender={onRender}><RotateCcw size={14} /> {t('actions.render_again')}</RenderButton>
           </>}
           {hasPreview && <button type="button" className={styles.button} onClick={() => setSafeArea(!safeArea)} aria-pressed={safeArea}>Zonă sigură</button>}
           {hasPreview && <button type="button" className={styles.button} onClick={() => window.open(`/api/video/${videoId}/preview`, '_blank')} title={t('preview.open_new_tab')}><ExternalLink size={14} /> Preview</button>}
@@ -117,8 +121,9 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
         {mode === 'loading' && <div className={styles.placeholder} role="status"><Loader size={28} className={styles.spin} /><p>Se încarcă…</p></div>}
         {(mode === 'generating' || mode === 'rendering') && <div className={styles.placeholder} role="status">
           <Loader size={32} className={styles.spin} />
-          <p>{mode === 'rendering' ? t('preview.rendering') : PROGRESS_LABELS[progress?.step] ? t(PROGRESS_LABELS[progress.step]) : progress?.message || t('progress.waiting')}</p>
+          <p>{mode === 'rendering' ? progress?.message || t('preview.rendering') : PROGRESS_LABELS[progress?.step] ? t(PROGRESS_LABELS[progress.step]) : progress?.message || t('progress.waiting')}</p>
           <progress max="100" value={progress?.pct || 0} aria-label="Progres" />
+          {mode === 'rendering' && <small>{progress?.pct || 0}% · Poți închide pagina: randarea continuă pe server.</small>}
         </div>}
         {mode === 'error' && <div className={styles.placeholder} role="alert"><AlertCircle size={30} /><p>{status?.error || t('error.generation_failed')}</p></div>}
         {hasPreview && <div className={styles.frame} style={{ '--ratio': frame.width / frame.height }}>
@@ -132,7 +137,7 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
 
       <div className={styles.details}>
         {error && <div className={styles.error} role="alert"><AlertCircle size={16} /><span>{error}</span></div>}
-        {hasPreview && warnings.map(warning => <div className={styles.warning} role="status" key={warning.type}><AlertCircle size={16} /><span><b>{t(warning.type === '3d' ? 'preview.three_problem' : 'preview.audio_missing')}</b> {warning.message}</span></div>)}
+        {hasPreview && warnings.map(warning => <div className={styles.warning} role="status" key={warning.type}><AlertCircle size={16} /><span><b>{t(WARNING_LABELS[warning.type] || WARNING_LABELS.audio)}</b> {warning.message}</span></div>)}
         {safeArea && safeWarning && <p className={styles.warning} role="status">Textul vizibil depășește ghidul de zonă sigură și poate fi acoperit sau decupat.</p>}
         {scenes.length > 0 && <div className={styles.scenes}>
           <div className={styles.scenesHeader}><strong>Scene</strong><button type="button" className={styles.button} onClick={() => onEditScene(scenes[0].id)}><Film size={14} /> Editează în timeline</button></div>
