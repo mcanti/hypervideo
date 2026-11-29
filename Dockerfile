@@ -28,6 +28,13 @@ RUN cd server && npm ci --omit=dev
 # whatever version is newest. Keep it equal to the player and runtime version
 # used for previews (client/index.html, server composition-prepare.js).
 RUN PUPPETEER_SKIP_DOWNLOAD=true npm install -g hyperframes@0.9.106
+# yt-dlp fetches the source video of a recap (Node runs YouTube's scripts for
+# it). Sites change often: raise the version and rebuild when downloads fail.
+ARG YTDLP_VERSION=2026.11.23
+RUN python3 -m venv /opt/yt-dlp \
+ && /opt/yt-dlp/bin/pip install --no-cache-dir --disable-pip-version-check "yt-dlp[default]==${YTDLP_VERSION}" \
+ && ln -sf /opt/yt-dlp/bin/yt-dlp /usr/local/bin/yt-dlp
+ENV YTDLP_PATH=/usr/local/bin/yt-dlp
 COPY server/ ./server/
 COPY scripts/align-narration.py ./scripts/align-narration.py
 COPY scripts/cleanup.js ./scripts/cleanup.js

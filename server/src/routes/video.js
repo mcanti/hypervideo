@@ -25,6 +25,8 @@ import { saveSiteMaterials } from '../services/site-materials.js';
 import { describeScenes } from '../services/scene-editor.js';
 import { videoFileName } from '../services/download-name.js';
 import { renderOptions, resolutionPreset } from '../services/render-options.js';
+import { findVideoLink, findVideoAsset } from '../services/source-video.js';
+import { prepareSummary, summaryPrompt, addCredit } from '../services/source-summary.js';
 import { writeScript, applyNarration, readScript, ensureNarration } from '../services/narration-script.js';
 
 const router = Router();
@@ -127,6 +129,27 @@ router.post('/storyboard', async (req, res) => {
   } catch (err) { console.error('[storyboard]',err.message); res.status(502).json({error:'Storyboard unavailable. Please try again.'}); }
 });
 
+/** The video a brief asks to be summarised: a YouTube link, or an uploaded clip. */
+async function sourceVideoOf(prompt, projectId) {
+  const link = findVideoLink(prompt);
+  if (link) return { url: link.url, found: link.found };
+  if (!projectId) return null;
+  const asset = findVideoAsset(prompt, await studioRead(data => data.assets.filter(item => item.projectId === projectId)));
+  return asset ? { assetId: asset.id } : null;
+}
+
+// The title shown before generating, from YouTube's public embed information.
+router.get('/source-info', async (req, res) => {
+  const link = findVideoLink(req.query.url);
+  if (!link) return res.status(400).json({ error: 'Link video invalid.' });
+  try {
+    const response = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(link.url)}`, { signal: AbortSignal.timeout(10000) });
+    if (!response.ok) return res.status(404).json({ error: 'Videoclipul nu este disponibil public.' });
+    const { title, author_name: author } = await response.json();
+    res.json({ title: String(title || '').slice(0, 200), author: String(author || '').slice(0, 120) });
+  } catch { res.status(502).json({ error: 'YouTube nu răspunde.' }); }
+});
+
 router.post('/generate', rateLimitGenerate, async (req, res) => {
   let pendingVersion = null;
   try {
@@ -140,7 +163,11 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
 
     const videoId = crypto.randomUUID();
     const quality = options.quality || 'draft';
-    const duration = Math.min(Math.max(parseInt(options.duration) || 10, 1), 120);
+    const sourceVideo = await sourceVideoOf(prompt, options.projectId);
+    if (sourceVideo && !options.projectId) return res.status(400).json({ error: 'A project is required for a video summary.' });
+    if (sourceVideo && options.sourceRights !== true) return res.status(400).json({ error: 'Confirmă că ai dreptul să folosești secvențe din videoclipul sursă.' });
+    // A recap needs room for its points.
+    const duration = Math.min(Math.max(parseInt(options.duration) || 10, sourceVideo ? 30 : 1), 120);
     const audioPrompt = options.audioPrompt || '';
     const sourceUrl = options.sourceUrl || '';
     const initialProgress = JSON.stringify({ step: 'queued', message: 'In queue...', pct: 0 });
@@ -166,7 +193,7 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
     await saveAndClose(db);
     pendingVersion = null;
 
-    void runQueued(videoId, () => generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, tts_voice: voiceName, version }));
+    void runQueued(videoId, () => generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, sourceVideo, tts_voice: voiceName, version }));
 
     res.status(202).json({
       videoId,
@@ -764,7 +791,26 @@ async function generateInBackground(videoId, prompt, options) {
       await saveAndClose(dbBrand);
     }
 
-    await updateProgress(videoId, 'initializing', '📁 Se pregătește proiectul...', 5);
+    // A recap first gets its facts and footage from the source video. Without them
+    // the result would be invented, so a failure here stops the generation.
+    let summary = null;
+    if (options.sourceVideo && options.version) {
+      const { projectId, id: versionId, assets: versionAssets } = options.version;
+      const uploaded = versionAssets.find(asset => asset.id === options.sourceVideo.assetId);
+      const source = options.sourceVideo.url ? { url: options.sourceVideo.url }
+        : uploaded && { asset: uploaded, file: path.join(projectDir(projectId), 'versions', versionId, 'assets', uploaded.id) };
+      if (!source) throw new Error('Videoclipul sursă lipsește din versiune.');
+      summary = await prepareSummary({ projectId, source, brief: prompt, seconds: duration,
+        onProgress: (message, pct) => updateProgress(videoId, 'source_video', message, pct) });
+      const footage = summary.moments.map(moment => moment.asset.id);
+      options.version = await reviseVersion(options.version, { assetIds: footage });
+      options.requiredAssetIds = [...(options.requiredAssetIds || []), ...footage];
+      const reference = options.sourceVideo.found || new RegExp(`@\\[[^\\]]*\\]\\(${options.sourceVideo.assetId}\\)`, 'g');
+      enrichedPrompt = `${enrichedPrompt.replaceAll(reference, '(videoul sursă)')}\n\n${summaryPrompt(summary)}`;
+      await updateDebug(videoId, { source_video: { url: summary.url, title: summary.title, tokens: summary.tokens, moments: summary.moments.map(({ idea, kind, start, end }) => ({ idea, kind, start, end })) } });
+    }
+
+    await updateProgress(videoId, 'initializing', '📁 Se pregătește proiectul...', 8);
     if (!options.version) await fs.mkdir(PROJECTS_DIR, { recursive: true });
 
     const workspace = options.version
@@ -805,7 +851,9 @@ async function generateInBackground(videoId, prompt, options) {
 
     await updateProgress(videoId, 'generating_composition', '🤖 Se generează conținutul video...', 10);
     await engine.init('blank');
-    const projectAssets = options.version ? await materializeVersionAssets(options.version, workDir) : [];
+    // The whole source video is not offered to the composition, only its chosen moments.
+    const projectAssets = (options.version ? await materializeVersionAssets(options.version, workDir) : [])
+      .filter(asset => !summary || asset.id !== options.sourceVideo.assetId);
     await updateProgress(videoId, 'composition_ai', '🤖 Conținut generat cu AI', 15);
 
     // ── Stock video search (optional) ──
@@ -887,6 +935,10 @@ async function generateInBackground(videoId, prompt, options) {
       } catch (e) { console.warn('[generate] Could not place the new materials:', e.message); }
     }
     await checkThree(videoId, engine, enrichedPrompt, projectAssets, 33);
+    if (summary) {
+      const file = path.join(workDir, 'index.html');
+      await fs.writeFile(file, addCredit(await fs.readFile(file, 'utf8'), summary));
+    }
 
     // Narration: first the exact spoken lines and how to say them, then their audio.
     if (audioPrompt.trim() || options.useAudio) {

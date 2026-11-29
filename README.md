@@ -225,6 +225,21 @@ Editorul trimite o listă de operații (`server/src/services/element-editor.js`)
 
 Limite: ce desenează un script (conținutul unui canvas 3D) se editează doar ca întreg; mutarea cu mouse-ul nu există încă (poziția se dă din panou). Codul editat rulează în previzualizare cu drepturile aplicației.
 
+## Video-sumar dintr-un video
+
+Un link YouTube în brief (sau un clip din „Materiale” menționat cu `@`, într-un brief care cere un sumar) produce un video-sumar. Utilizatorul confirmă că are dreptul să folosească secvențele. Abordarea urmează [bradautomates/claude-video](https://github.com/bradautomates/claude-video) (MIT):
+
+1. `yt-dlp` citește titlul și durata (maximum 60 de minute, fără transmisiuni live).
+2. Gemini urmărește videoclipul (linkul direct; un fișier încărcat este trimis prin Files API și șters apoi) și alege ideile și momentele.
+3. Videoclipul este descărcat (doar imagine, maximum 720p și 500 MB), `ffmpeg` decupează clipurile și cadrele, iar descărcarea se șterge. Clipurile au cel mult 8 s, în total cel mult 60 s și 25% din sursă; restul momentelor devin cadre.
+4. Materialele intră în proiect, compoziția și narațiunea se scriu din sumar, iar sursa este afișată pe ecran.
+
+Aceeași cerere (video, durată, brief) refolosește analiza și materialele. Codul: `server/src/services/source-video.js`, `source-footage.js`, `source-summary.js`.
+
+**`yt-dlp`** este instalat în imaginea Docker, cu versiunea din `ARG YTDLP_VERSION`. YouTube se schimbă des: dacă descărcările eșuează, ridică versiunea și reconstruiește (`docker compose -f docker-compose.dev.yml up --build`). YouTube poate bloca serverele din centre de date; atunci încarcă fișierul în „Materiale” (maximum 100 MB) sau setează `YTDLP_COOKIES_FILE`. În afara Docker trebuie un `yt-dlp` recent în `PATH` (sau `YTDLP_PATH`).
+
+Termenii YouTube nu permit descărcarea fără drept de folosire; confirmarea din interfață nu înlocuiește acest drept.
+
 ## Known Limitations
 
 - No horizontal/vertical format detection for Reels vs landscape

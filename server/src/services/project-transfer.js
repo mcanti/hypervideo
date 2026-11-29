@@ -11,6 +11,12 @@ import { stockCredit } from './stock-library.js';
 
 // Versions are ordered and numbered by creation time, so it must survive a round trip.
 const originalDate = (value, fallback) => typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : fallback;
+// Where a moment cut from a source video came from.
+const footageOrigin = source => source && typeof source.title === 'string' ? {
+  url: /^https:\/\/www\.youtube\.com\/watch\?v=[\w-]{11}$/.test(source.url || '') ? source.url : null,
+  title: source.title.slice(0, 200), author: String(source.author || '').slice(0, 120),
+  start: Number(source.start) || 0, end: Number(source.end) || 0, idea: String(source.idea || '').slice(0, 400),
+} : null;
 const siteOrigin = site => typeof site?.host === 'string' && /^https?:\/\//i.test(site.pageUrl || '') ? {host:site.host.slice(0,200),pageUrl:site.pageUrl.slice(0,2048)} : null;
 
 /*
@@ -254,7 +260,7 @@ async function importArchive(archive, source) {
         await saveAndClose(db); committedVideoIds=[...videoIds.values()];
       } catch(err) {db.close(); throw err;}
       data.projects.push(project);
-      data.assets.push(...archive.assets.map(a=>({id:a.id,projectId,name:a.name,kind:a.kind,mime:a.mime,size:Number(a.size)||0,sourceUrl:null,createdAt:timestamp,...(stockCredit(a.stock) ? {stock:stockCredit(a.stock)} : {}),...(siteOrigin(a.site) ? {site:siteOrigin(a.site)} : {})})));
+      data.assets.push(...archive.assets.map(a=>({id:a.id,projectId,name:a.name,kind:a.kind,mime:a.mime,size:Number(a.size)||0,sourceUrl:null,createdAt:timestamp,...(stockCredit(a.stock) ? {stock:stockCredit(a.stock)} : {}),...(siteOrigin(a.site) ? {site:siteOrigin(a.site)} : {}),...(footageOrigin(a.source) ? {source:footageOrigin(a.source)} : {})})));
       data.versions.push(...archive.versions.map(v=>({...(Number.isInteger(v.number) && v.number > 0 ? {number:v.number} : {}),id:versionIds.get(v.id),projectId,parentId:v.parentId ? versionIds.get(v.parentId):null,prompt:v.prompt,instruction:typeof v.instruction==='string' ? v.instruction.slice(0,100000):'',settings:v.settings && typeof v.settings==='object' && !Array.isArray(v.settings) ? v.settings : {},videoId:v.videoId ? videoIds.get(v.id):null,assets:v.assets.map(a=>({id:a.id,name:a.name,mime:a.mime,kind:a.kind,size:Number(a.size)||0})),createdAt:originalDate(v.createdAt,timestamp)})));
       return project;
     });

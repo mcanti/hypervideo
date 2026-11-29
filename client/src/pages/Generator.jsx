@@ -11,6 +11,8 @@ import ScriptSummary from '../components/ScriptSummary.jsx';
 import CompareVersions from '../components/CompareVersions.jsx';
 import SceneEditor from '../components/SceneEditor.jsx';
 import MentionTextarea from '../components/MentionTextarea.jsx';
+import SourceVideoBox from '../components/SourceVideoBox.jsx';
+import { sourceOf } from '../sourceVideo.js';
 import PreviewStage from '../components/PreviewStage.jsx';
 import VersionList, { versionKind, versionNumber } from '../components/VersionList.jsx';
 import Modal from '../components/Modal.jsx';
@@ -224,15 +226,24 @@ export default function Generator({ project = null, projectTitle = null, project
     finally { setPending(false); }
   };
 
+  // A video link in the brief, or a clip to summarise, turns the generation into a recap.
+  const source = project ? sourceOf(prompt, project.assets) : null;
+  const rightsMissing = !!source && form.sourceRightsFor !== source.key;
+
   const handleGenerate = () => {
     const text = prompt.trim();
-    if (!text) return;
+    if (!text || rightsMissing) return;
     // The version stores these options, so its brief and settings can be reopened.
     const options = { quality: 'draft', audience, creativeStyle, creativeGoal, duration: Number(duration) || 10, width, height, useAudio, voiceName,
       useWebsite: form.useWebsite, threeD: form.threeD, brandColor: form.brandColor, brandFont: form.brandFont, brandColors: [form.brandColor], brandFonts: [form.brandFont] };
     if (project) { options.projectId = project.id; options.assetIds = assetIdsIn(text); }
-    if (useAudio && form.audioPrompt.trim()) options.audioPrompt = form.audioPrompt.trim();
-    if (useAudio && form.narrationStyle.trim()) options.narrationStyle = form.narrationStyle.trim();
+    if (source) {
+      Object.assign(options, { sourceRights: true, sourceRightsFor: source.key, summaryNarration: form.summaryNarration,
+        summaryDuration: Number(form.summaryDuration) || 60, duration: Math.max(30, Number(form.summaryDuration) || 60), useAudio: form.summaryNarration });
+    }
+    // The narration of a recap is written from the source, not from an earlier script.
+    if (options.useAudio && !source && form.audioPrompt.trim()) options.audioPrompt = form.audioPrompt.trim();
+    if (options.useAudio && form.narrationStyle.trim()) options.narrationStyle = form.narrationStyle.trim();
     if (form.useWebsite && form.sourceUrl.trim()) options.sourceUrl = form.sourceUrl.trim();
     startJob('/api/video/generate', { prompt: text, options });
   };
@@ -284,6 +295,7 @@ export default function Generator({ project = null, projectTitle = null, project
       className={styles.promptTextarea}
     />
     {project && <span className={styles.helpText}>{lang === 'ro' ? 'Scrie @ pentru a insera un material din proiect.' : 'Type @ to insert a project asset.'}</span>}
+    {source && <SourceVideoBox source={source} form={form} onChange={change} />}
     <div className={styles.assistRow}>
       <button type="button" className={styles.assistButton} onClick={handleAssist} disabled={!prompt.trim() || assisting}><Sparkles size={15} /> {assisting ? (lang === 'ro' ? 'Se pregătește…' : 'Creating…') : (lang === 'ro' ? 'Îmbunătățește cu AI' : 'Improve with AI')}</button>
       <button type="button" className={styles.assistButton} onClick={handleStoryboard} disabled={!prompt.trim() || storyboarding}><Monitor size={15} /> {storyboarding ? 'Se pregătește storyboard-ul…' : 'Propune storyboard'}</button>
@@ -343,7 +355,8 @@ export default function Generator({ project = null, projectTitle = null, project
           {/* Panels stay mounted so unsaved edits survive switching tabs. */}
           {tabs.map(([name]) => <div className={styles.tabPanel} key={name} id={`panel-${name}`} role="tabpanel" aria-labelledby={`tab-${name}`} hidden={tab !== name}>{panels[name]}</div>)}
           {(tab === 'brief' || tab === 'narration') && <div className={styles.tabFooter}>
-            <button type="button" onClick={handleGenerate} disabled={isBusy || !prompt.trim()} className={styles.btnGenerate}>
+            {rightsMissing && !isBusy && <p className={styles.helpText}>Pentru video-sumar, bifează în tab-ul „Brief” că ai dreptul să folosești secvențe din video.</p>}
+            <button type="button" onClick={handleGenerate} disabled={isBusy || !prompt.trim() || rightsMissing} className={styles.btnGenerate}>
               {isBusy ? <><Loader size={18} className={styles.btnSpin} /> {t(mode === 'rendering' ? 'form.rendering' : 'form.generating')}</> : <><Sparkles size={18} /> {videoId ? t('actions.generate_new') : t('form.generate')}</>}
             </button>
           </div>}

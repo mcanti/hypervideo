@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import router from './projects.js';
 import { getDb,saveAndClose } from '../services/video-db.js';
-import { projectDir } from '../services/studio-store.js';
+import { projectDir, studioWrite } from '../services/studio-store.js';
 
 let app,dir;
 const png=Buffer.from('89504e470d0a1a0a0000000d49484452','hex');
@@ -90,6 +90,15 @@ describe('project transfer',()=>{
     expect(names.filter(name=>name.endsWith('media/m.mp3') || name.includes(asset.id))).toHaveLength(5);
     expect(Object.values(manifest.videos).map(video=>[video.status,!!video.tts,!!video.render]).sort()).toEqual([['composition_ready',false,false],['composition_ready',true,false]]);
     expect((await upload(archive)).status).toBe(201);
+  });
+  it('keeps where a cut moment came from, and only trusted source addresses',async()=>{
+    const project=(await request(app).post('/api/projects').send({name:'Sursa'})).body;
+    for (const name of ['bun','rau']) await request(app).post(`/api/projects/${project.id}/assets/upload?name=${name}`).set('Content-Type','application/octet-stream').send(png);
+    await studioWrite(data=>{ for (const asset of data.assets.filter(item=>item.projectId===project.id)) asset.source={url:asset.name==='bun'?'https://www.youtube.com/watch?v=PmkWP0muTqI':'javascript:alert(1)',title:'T',author:'A',start:3,end:9,idea:'i',extra:'x'}; });
+    const imported=(await upload(await download(project.id))).body;
+    const sources=Object.fromEntries((await request(app).get(`/api/projects/${imported.id}`)).body.assets.map(asset=>[asset.name,asset.source]));
+    expect(sources.bun).toEqual({url:'https://www.youtube.com/watch?v=PmkWP0muTqI',title:'T',author:'A',start:3,end:9,idea:'i'});
+    expect(sources.rau.url).toBeNull();
   });
   it('still imports a version 1 archive',async()=>{
     const id='22222222-2222-4222-8222-222222222222';
