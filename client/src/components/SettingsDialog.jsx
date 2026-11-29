@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import Modal from './Modal.jsx';
 import { GEMINI_VOICES, RESOLUTIONS } from '../constants.js';
+import VoiceSample from './VoiceSample.jsx';
 import styles from './SettingsDialog.module.css';
 
 const POSITION_LABELS = {
@@ -116,7 +117,7 @@ export default function SettingsDialog({ onClose, onSaved }) {
             <div className={styles.row}>
               <label className={styles.field}><span>Durată (sec)</span><input type="number" min="1" max="120" value={defaults.duration} onChange={e => setDefaults({ duration: e.target.value })} /></label>
               <label className={styles.field}><span>Rezoluție</span><select value={resolution} onChange={e => { const [width, height] = e.target.value.split('x').map(Number); setDefaults({ width, height }); }}>{RESOLUTIONS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</select></label>
-              <label className={styles.field}><span>Voce narator</span><select value={defaults.voiceName} onChange={e => setDefaults({ voiceName: e.target.value })}>{GEMINI_VOICES.map(voice => <option key={voice.name} value={voice.name}>{voice.name} — {voice.label}</option>)}</select></label>
+              <VoiceSample voice={defaults.voiceName}><label className={styles.field}><span>Voce narator</span><select value={defaults.voiceName} onChange={e => setDefaults({ voiceName: e.target.value })}>{GEMINI_VOICES.map(voice => <option key={voice.name} value={voice.name}>{voice.name} — {voice.label}</option>)}</select></label></VoiceSample>
             </div>
           </section>
         </>}

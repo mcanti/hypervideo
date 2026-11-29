@@ -1,6 +1,7 @@
 import { Volume2 } from 'lucide-react';
 import { useTranslation } from '../i18n/useTranslation.jsx';
 import { GEMINI_VOICES } from '../constants.js';
+import VoiceSample from './VoiceSample.jsx';
 import styles from './NarrationSettings.module.css';
 
 /** Narration of the next generation; finished versions are edited in the timeline. */
@@ -17,9 +18,11 @@ export default function NarrationSettings({ form, onChange }) {
         <label className={styles.field}><span>Cum să sune (nu se rostește)</span>
           <input type="text" maxLength={600} value={form.narrationStyle} placeholder="ex. voce caldă și profesionistă, ritm moderat" onChange={event => onChange('narrationStyle', event.target.value)} />
         </label>
-        <label className={styles.field}><span>{t('form.voice_label')}</span>
-          <select value={form.voiceName} onChange={event => onChange('voiceName', event.target.value)}>{GEMINI_VOICES.map(voice => <option key={voice.name} value={voice.name}>{voice.name} — {voice.label}</option>)}</select>
-        </label>
+        <VoiceSample voice={form.voiceName}>
+          <label className={styles.field}><span>{t('form.voice_label')}</span>
+            <select value={form.voiceName} onChange={event => onChange('voiceName', event.target.value)}>{GEMINI_VOICES.map(voice => <option key={voice.name} value={voice.name}>{voice.name} — {voice.label}</option>)}</select>
+          </label>
+        </VoiceSample>
       </>}
     </section>
   );

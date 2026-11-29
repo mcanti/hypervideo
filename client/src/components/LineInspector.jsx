@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import { Loader, Play, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { GEMINI_VOICES } from '../constants.js';
+import VoiceSample from './VoiceSample.jsx';
 import styles from './SceneEditor.module.css';
 
 const DELIVERY = ['cald', 'entuziast', 'calm', 'serios', 'încrezător', 'mai rar', 'mai rapid', 'șoptit'];
@@ -50,12 +51,14 @@ export default function LineInspector({ script, item, position, count, sceneNumb
     <div className={styles.chips} role="group" aria-label="Sunete în text">
       {SOUNDS.map(([tag, label]) => <button type="button" key={tag} onClick={() => addSound(tag)} title="Se inserează la cursor">+ {label}</button>)}
     </div>
-    <label className={styles.field}><span>Vocea acestei replici</span>
-      <select value={line.voice || ''} onChange={event => onChange({ voice: event.target.value || undefined })}>
-        <option value="">Ca la narare ({script.voice})</option>
-        {voiceOptions}
-      </select>
-    </label>
+    <VoiceSample voice={line.voice || script.voice}>
+      <label className={styles.field}><span>Vocea acestei replici</span>
+        <select value={line.voice || ''} onChange={event => onChange({ voice: event.target.value || undefined })}>
+          <option value="">Ca la narare ({script.voice})</option>
+          {voiceOptions}
+        </select>
+      </label>
+    </VoiceSample>
     <label className={styles.field}><span>Cum spune această replică</span>
       <input value={line.direction} maxLength={300} placeholder="ex. entuziast, apăsat pe numele site-ului" onChange={event => onChange({ direction: event.target.value })} />
     </label>
@@ -74,9 +77,11 @@ export default function LineInspector({ script, item, position, count, sceneNumb
     <button type="button" className={styles.danger} onClick={onDelete}><Trash2 size={14} /> Șterge replica</button>
 
     <h3>Vocea întregii narațiuni</h3>
-    <label className={styles.field}><span>Voce pentru replicile fără voce proprie</span>
-      <select value={script.voice} onChange={event => onVoice({ voice: event.target.value })}>{voiceOptions}</select>
-    </label>
+    <VoiceSample voice={script.voice}>
+      <label className={styles.field}><span>Voce pentru replicile fără voce proprie</span>
+        <select value={script.voice} onChange={event => onVoice({ voice: event.target.value })}>{voiceOptions}</select>
+      </label>
+    </VoiceSample>
     <label className={styles.field}><span>Cum sună în general</span>
       <textarea rows={2} maxLength={600} value={script.style} placeholder="ex. voce caldă și profesionistă, ritm moderat" onChange={event => onVoice({ style: event.target.value })} />
     </label>

@@ -1,0 +1,8 @@
+.field { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.row { display:flex; align-items:flex-end; gap:6px; }
+.row > :first-child { flex:1; min-width:0; }
+.play { display:grid; place-items:center; flex:0 0 36px; width:36px; height:36px; border:1px solid #d9d2fb; border-radius:8px; background:#f4f1ff; color:#5946c3; cursor:pointer; }
+.play:hover { background:#e9e4ff; }
+.playing { border-color:#7667e8; background:#7667e8; color:#fff; }
+.playing:hover { background:#6657d8; }
+.error { color:#a12626; font-size:11px; }
