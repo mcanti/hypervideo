@@ -15,6 +15,7 @@ import { createPipelineVersion, getPipelineVersion, discardPipelineVersion, mate
 import { projectDir, studioRead, studioRoot } from '../services/studio-store.js';
 import { adjustComposition } from '../services/composition-adjust.js';
 import { verifyThree } from '../services/three-check.js';
+import { annotate } from '../services/element-editor.js';
 import { prepareComposition, withPreviewRuntime, previewPage } from '../services/composition-prepare.js';
 import { repairComposition } from '../services/composition-repair.js';
 import { stripWatermark } from '../services/watermark.js';
@@ -22,6 +23,7 @@ import { videoChanges } from '../services/video-events.js';
 import { rewriteBrief, planSurprise, gatherStock, surpriseBrief, useMaterials } from '../services/creative.js';
 import { saveSiteMaterials } from '../services/site-materials.js';
 import { describeScenes } from '../services/scene-editor.js';
+import { videoFileName } from '../services/download-name.js';
 import { writeScript, applyNarration, readScript, ensureNarration } from '../services/narration-script.js';
 
 const router = Router();
@@ -445,7 +447,9 @@ router.get('/:id/composition', async (req, res) => {
       await updateDebug(video.id, { audio_error: err.message });
     }
     const htmlPath = path.join(video.composition_path, 'index.html');
-    const html = withPreviewRuntime(await prepareComposition(await fs.readFile(htmlPath, 'utf-8')));
+    const prepared = await prepareComposition(await fs.readFile(htmlPath, 'utf-8'));
+    // The editor selects elements in the picture by their edit ids.
+    const html = withPreviewRuntime(req.query.edit ? annotate(prepared) : prepared);
 
     res.set('Content-Type', 'text/html');
     res.send(html);
@@ -582,7 +586,7 @@ router.get('/:id/download', async (req, res) => {
       return res.status(404).json({ error: 'Render file not found' });
     }
 
-    res.download(video.render_path, `www2video-${video.id.slice(0, 8)}.mp4`);
+    res.download(video.render_path, await videoFileName(video));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

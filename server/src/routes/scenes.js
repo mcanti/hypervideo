@@ -4,12 +4,15 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getDb, saveAndClose } from '../services/video-db.js';
 import { projectDir, studioRead } from '../services/studio-store.js';
-import { createPipelineVersion, discardPipelineVersion } from '../services/version-pipeline.js';
+import { createPipelineVersion, discardPipelineVersion, materializeVersionAssets, mediaPath, reviseVersion } from '../services/version-pipeline.js';
 import { normalizeCompositionDuration } from '../services/composition-duration.js';
 import { prepareComposition, withPreviewRuntime } from '../services/composition-prepare.js';
 import { describeScenes, applySceneEdits } from '../services/scene-editor.js';
 import { normalizeScript, readScript, writeScript, applyNarration, draftNarration, scriptWithAudio, scriptText } from '../services/narration-script.js';
-import { reviseVersion } from '../services/version-pipeline.js';
+import { repairComposition } from '../services/composition-repair.js';
+import { annotate, applyOps, describeElements, sceneCode, FONTS } from '../services/element-editor.js';
+import { usesThree } from '../services/three-skills.js';
+import { HyperFramesEngine } from '../services/hyperframes.js';
 
 const router = Router();
 const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next);
@@ -28,11 +31,41 @@ async function load(videoId) {
   return { video, html };
 }
 
+/** The version behind a video and the materials that can be placed in it. */
+async function materialsFor(videoId) {
+  return studioRead(data => {
+    const version = data.versions.find(item => item.videoId === videoId) || null;
+    if (!version) return { version, assets: [] };
+    const library = data.assets.filter(asset => asset.projectId === version.projectId);
+    // A material removed from the library is still part of the version.
+    return { version, assets: [...library, ...version.assets.filter(asset => !library.some(item => item.id === asset.id))] };
+  });
+}
+
+/** Element operations first, then the scene order and durations on their result. */
+function editComposition(html, body, assets) {
+  const edit = applyOps(html, body?.ops ?? [], { assets, assetSrc: mediaPath });
+  const present = new Set(describeScenes(edit.html).scenes.map(scene => scene.id));
+  const scenes = Array.isArray(body?.scenes) ? body.scenes.filter(scene => present.has(scene?.id)) : null;
+  const timed = applySceneEdits(edit.html, { texts: body?.texts, ...(scenes ? { scenes } : {}) });
+  return { edit, timed };
+}
+
+/** Lines of a deleted scene go with it. */
+const withoutScenes = (script, ids) => script && ids.length ? { ...script, segments: script.segments.filter(line => !ids.includes(line.sceneId)) } : script;
+
 router.get('/:videoId', wrap(async (req, res) => {
   const { video, html } = await load(req.params.videoId);
   const script = await readScript(video.composition_path);
+  const { version, assets } = await materialsFor(video.id);
+  const source = annotate(repairComposition(html));
   res.json({
-    ...describeScenes(html),
+    ...describeScenes(source),
+    elements: describeElements(source),
+    source, code: sceneCode(source),
+    fonts: Object.keys(FONTS),
+    assets: assets.filter(asset => ['image', 'video'].includes(asset.kind))
+      .map(asset => ({ id: asset.id, name: asset.name, kind: asset.kind, url: version.assets.some(item => item.id === asset.id) ? `/api/video/${video.id}/${mediaPath(asset)}` : `/api/projects/${version.projectId}/assets/${asset.id}/file` })),
     voice: video.tts_voice || 'Kore',
     script: script ? await scriptWithAudio(script, video.composition_path) : null,
     // Narration made before scripts existed; it may mix delivery notes with spoken words.
@@ -51,39 +84,58 @@ router.post('/:videoId/script', wrap(async (req, res) => {
 // Unsaved preview. The base URL keeps relative media paths working in srcdoc.
 router.post('/:videoId/draft', wrap(async (req, res) => {
   const { video, html } = await load(req.params.videoId);
-  let edited = applySceneEdits(html, req.body).html;
-  const script = req.body?.narration ? normalizeScript(req.body.narration) : await readScript(video.composition_path);
+  const { version, assets } = await materialsFor(video.id);
+  const { edit, timed } = editComposition(html, req.body, assets);
+  let edited = timed.html;
+  const script = withoutScenes(req.body?.narration ? normalizeScript(req.body.narration) : await readScript(video.composition_path), edit.deletedScenes);
   if (script) edited = await draftNarration(edited, script);
-  const draft = withPreviewRuntime(await prepareComposition(edited));
-  res.json({ html: draft.replace(/<head\b[^>]*>/i, head => `${head}<base href="/api/video/${video.id}/">`) });
+  let draft = withPreviewRuntime(await prepareComposition(edited));
+  // Newly added materials are copied into the version only when it is saved.
+  for (const asset of assets.filter(item => edit.assetIds.includes(item.id) && !version.assets.some(own => own.id === item.id))) {
+    draft = draft.replaceAll(mediaPath(asset), `/api/projects/${version.projectId}/assets/${asset.id}/file`);
+  }
+  res.json({
+    html: draft.replace(/<head\b[^>]*>/i, head => `${head}<base href="/api/video/${video.id}/">`),
+    source: edit.html, code: sceneCode(edit.html), scenes: describeScenes(edit.html).scenes, elements: describeElements(edit.html),
+  });
 }));
 
 // Saving creates a new version; the edited one is never modified.
 router.post('/:videoId/apply', wrap(async (req, res) => {
   const { video, html } = await load(req.params.videoId);
-  const result = applySceneEdits(html, req.body);
-  const narration = req.body?.narration ? normalizeScript(req.body.narration) : null;
-  if (!result.timingChanged && !result.textChanged && !narration) throw fail(400, 'There is nothing to save.');
-  const parent = await studioRead(data => data.versions.find(version => version.videoId === video.id) || null);
+  const { version: parent, assets } = await materialsFor(video.id);
+  const { edit, timed: result } = editComposition(html, req.body, assets);
+  const narration = req.body?.narration ? withoutScenes(normalizeScript(req.body.narration), edit.deletedScenes) : null;
+  const scenesChanged = edit.changed || result.timingChanged || result.textChanged;
+  if (!scenesChanged && !narration) throw fail(400, 'There is nothing to save.');
+  const added = edit.assetIds.filter(id => !parent?.assets.some(asset => asset.id === id));
   const videoId = randomUUID();
   let version = null, workDir = null;
   try {
     if (parent) {
-      const duration = result.duration ? Math.min(Math.max(Math.round(result.duration), 1), 120) : null;
-      version = await createPipelineVersion({ projectId: parent.projectId, videoId, parentId: parent.id, prompt: parent.prompt, instruction: result.timingChanged || result.textChanged ? 'Editare scene' : 'Editare narare', settings: { ...parent.settings, ...(duration ? { duration } : {}) } });
+      const length = result.duration || (edit.deletedScenes.length ? describeScenes(result.html).duration : null);
+      const duration = length ? Math.min(Math.max(Math.round(length), 1), 120) : null;
+      version = await createPipelineVersion({ projectId: parent.projectId, videoId, parentId: parent.id, prompt: parent.prompt, instruction: scenesChanged ? 'Editare scene' : 'Editare narare', assetIds: added, settings: { ...parent.settings, ...(duration ? { duration } : {}) } });
       workDir = path.join(projectDir(parent.projectId), 'versions', version.id, 'composition');
     } else workDir = path.join(path.dirname(video.composition_path), videoId);
     await fs.mkdir(path.dirname(workDir), { recursive: true });
     await fs.cp(video.composition_path, workDir, { recursive: true, errorOnExist: true });
+    if (added.length) await materializeVersionAssets(version, workDir);
     await fs.writeFile(path.join(workDir, 'index.html'), result.html);
     // A script follows its scenes, so the audio is rebuilt when either changes.
-    const script = narration || (result.timingChanged ? await readScript(workDir) : null);
+    const retimed = result.timingChanged || edit.deletedScenes.length > 0;
+    const script = narration || (retimed ? withoutScenes(await readScript(workDir), edit.deletedScenes) : null);
     const spoken = script ? await applyNarration({ workDir, html: result.html, script }) : null;
     // Word anchors would override the timing chosen here on the next narration edit.
     const statePath = path.join(workDir, 'narration-edit.json');
-    if (result.timingChanged && !spoken) {
+    if (retimed && !spoken) {
       try { const state = JSON.parse(await fs.readFile(statePath, 'utf8')); await fs.writeFile(statePath, JSON.stringify({ ...state, anchors: [] })); }
       catch (err) { if (err.code !== 'ENOENT') throw err; }
+    }
+    // Hand-written code, and removals that 3D code may depend on, are tried in a browser first.
+    if (edit.codeChanged || (edit.structural && usesThree(result.html))) {
+      const errors = await new HyperFramesEngine(workDir).check();
+      if (errors.length) throw Object.assign(fail(422, `Versiunea nu a fost salvată, compoziția dă erori: ${errors.join(' · ')}`), { expose: true });
     }
     const relative = video.tts_path ? path.relative(video.composition_path, video.tts_path) : null;
     const inherited = relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? path.join(workDir, relative) : null;

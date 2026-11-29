@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Play, Pause, ZoomIn, ZoomOut, ArrowLeft, ArrowRight, Film, Image, Volume2, Mic, Plus, Sparkles } from 'lucide-react';
+import { Play, Pause, ZoomIn, ZoomOut, ArrowLeft, ArrowRight, Film, Image, Volume2, Mic, Plus, Sparkles, Undo2, Redo2, Layers } from 'lucide-react';
 import Modal from './Modal.jsx';
 import styles from './SceneEditor.module.css';
 import { MIN_DURATION, MAX_DURATION, clampDuration, layoutScenes, moveItem } from './sceneTimeline.js';
 import LineInspector from './LineInspector.jsx';
+import CodePanel from './editor/CodePanel.jsx';
+import ElementInspector from './editor/ElementInspector.jsx';
+import SceneElements from './editor/LayerList.jsx';
+import PreviewPlayer from './editor/PreviewPlayer.jsx';
+import StageOverlay from './editor/StageOverlay.jsx';
+import useElementEdits, { deletedScenes, newElementId, pendingText } from './editor/useElementEdits.js';
 import { anchorAt, fittedDurations, isFresh, openScript, placeLines, scriptPayload, scriptSignature, signature, voiceOf } from './narrationLines.js';
 
 const seconds = value => `${(Math.round(value * 10) / 10).toFixed(1)}s`;
@@ -33,8 +39,11 @@ function trackPointer(onMove, onEnd) {
 export default function SceneEditor({ videoId, initialSceneId, focusNarration = false, onClose, onSaved }) {
   const [data, setData] = useState(null);
   const [order, setOrder] = useState([]);
-  const [texts, setTexts] = useState({});
+  const edits = useElementEdits();
+  const { ops } = edits;
   const [selectedId, setSelectedId] = useState(initialSceneId);
+  const [elementId, setElementId] = useState(null);
+  const [codeOpen, setCodeOpen] = useState(false);
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
   const [draftError, setDraftError] = useState('');
@@ -75,23 +84,32 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     return () => controller.abort();
   }, [videoId, initialSceneId]);
 
-  const byId = useMemo(() => new Map((data?.scenes || []).map(scene => [scene.id, scene])), [data]);
-  const blocks = useMemo(() => data ? layoutScenes(data.scenes, order) : [], [data, order]);
+  // Element changes alter the structure; until they are previewed the saved one is shown.
+  const current = ops.length && draft?.scenes ? draft : null;
+  const scenes = current?.scenes || data?.scenes || [];
+  const elements = current?.elements || data?.elements || {};
+  const byId = useMemo(() => new Map(scenes.map(scene => [scene.id, scene])), [scenes]);
+  // Durations the user has not changed follow the composition; deleted scenes stay
+  // remembered in `order`, so undo restores their place.
+  const savedDurations = useMemo(() => new Map((data?.scenes || []).map(scene => [scene.id, scene.duration])), [data]);
+  const activeOrder = useMemo(() => [
+    ...order.filter(item => byId.has(item.id)).map(item => item.duration === savedDurations.get(item.id) ? { id: item.id, duration: byId.get(item.id).duration } : item),
+    ...scenes.filter(scene => !order.some(item => item.id === scene.id)).map(scene => ({ id: scene.id, duration: scene.duration })),
+  ], [order, byId, savedDurations]);
+  const blocks = useMemo(() => data ? layoutScenes(scenes, activeOrder) : [], [data, scenes, activeOrder]);
   const total = blocks.length ? Math.max(...blocks.map(block => block.start + Number(block.duration))) : 0;
-  const timingChanged = !!data && order.some((item, i) => item.id !== data.scenes[i].id || Number(item.duration) !== data.scenes[i].duration);
-  const textEdits = Object.entries(texts).map(([key, value]) => {
-    const split = key.lastIndexOf(':');
-    const sceneId = key.slice(0, split), index = Number(key.slice(split + 1));
-    return { sceneId, index, value, original: byId.get(sceneId)?.texts[index]?.value };
-  }).filter(edit => edit.value !== edit.original);
-  const lines = useMemo(() => placeLines(script, blocks), [script, blocks]);
+  const timingChanged = !!data && activeOrder.some((item, i) => item.id !== scenes[i]?.id || Number(item.duration) !== scenes[i]?.duration);
+  const removed = deletedScenes(ops);
+  const spokenScript = useMemo(() => script && { ...script, segments: script.segments.filter(line => !removed.has(line.sceneId)) }, [script, ops]);
+  const lines = useMemo(() => placeLines(spokenScript, blocks), [spokenScript, blocks]);
   const originalScript = useMemo(() => scriptSignature(openScript(data?.script)), [data]);
   const scriptChanged = !!script && (data?.script ? scriptSignature(script) !== originalScript : script.segments.length > 0);
-  const dirty = timingChanged || textEdits.length > 0 || scriptChanged;
-  const emptyLine = !!script?.segments.some(line => !line.text.trim());
-  const invalid = emptyLine || order.some(item => !(Number(item.duration) >= MIN_DURATION && Number(item.duration) <= MAX_DURATION));
+  const dirty = timingChanged || ops.length > 0 || scriptChanged;
+  const emptyLine = !!spokenScript?.segments.some(line => !line.text.trim());
+  const invalid = emptyLine || activeOrder.some(item => !(Number(item.duration) >= MIN_DURATION && Number(item.duration) <= MAX_DURATION));
   const payload = {
-    ...(timingChanged ? { scenes: order.map(item => ({ id: item.id, duration: Number(item.duration) })) } : {}), texts: textEdits,
+    ...(timingChanged ? { scenes: activeOrder.map(item => ({ id: item.id, duration: Number(item.duration) })) } : {}),
+    ...(ops.length ? { ops } : {}),
     ...(scriptChanged ? { narration: scriptPayload(script) } : {}),
   };
   const payloadKey = JSON.stringify(payload);
@@ -105,7 +123,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     const controller = new AbortController();
     const timer = setTimeout(() => {
       request(`/api/scenes/${videoId}/draft`, JSON.parse(payloadKey), controller.signal)
-        .then(result => { setDraft(result.html); setDraftError(''); })
+        .then(result => { setDraft({ ...result, key: payloadKey }); setDraftError(''); })
         .catch(err => { if (err.name !== 'AbortError') setDraftError(err.message); });
     }, 500);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -119,16 +137,46 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     const onPlay = () => setPlaying(true), onStop = () => setPlaying(false);
     const events = { ready: onReady, timeupdate: onTime, play: onPlay, pause: onStop, ended: onStop };
     for (const [name, handler] of Object.entries(events)) player.addEventListener(name, handler);
+    // A preview swapped in after loading will not announce itself again.
+    if (player.ready) onReady();
     return () => { for (const [name, handler] of Object.entries(events)) player.removeEventListener(name, handler); };
   }, [player]);
 
-  const setDuration = (id, value) => setOrder(current => current.map(item => item.id === id ? { ...item, duration: value } : item));
-  const select = block => { setLineId(null); setSelectedId(block.id); setPlaying(false); player?.pause?.(); seek(previewTime(block.start, Number(block.duration))); };
+  const setDuration = (id, value) => setOrder(list => list.map(item => item.id === id ? { ...item, duration: value } : item));
+  const reorder = next => setOrder(list => {
+    const result = [...next];
+    list.forEach((item, position) => { if (!result.some(other => other.id === item.id)) result.splice(position, 0, item); });
+    return result;
+  });
+  const showScene = block => { setSelectedId(block.id); setPlaying(false); player?.pause?.(); seek(previewTime(block.start, Number(block.duration))); };
+  const select = block => { setLineId(null); setElementId(null); showScene(block); };
+
+  /* ---- Elements ---- */
+  const selectElement = id => {
+    const sceneId = Object.keys(elements).find(key => elements[key].some(item => item.id === id));
+    setLineId(null); setElementId(id); setPlaying(false); player?.pause?.();
+    const block = blocks.find(item => item.id === sceneId);
+    if (block && (sceneId !== selectedId || timeRef.current < block.start || timeRef.current > block.start + Number(block.duration))) showScene(block);
+  };
+  const change = op => { setError(''); edits.push(op); };
+  const addElement = spec => { const newId = newElementId(); change({ type: 'add', sceneId: selectedId, newId, ...spec }); setLineId(null); setElementId(newId); };
+  const duplicateElement = id => { const newId = newElementId(); change({ type: 'duplicate', id, newId }); setElementId(newId); };
+  const deleteElement = id => { change({ type: 'delete', id }); setElementId(null); };
+  const deleteScene = () => {
+    const position = blocks.findIndex(block => block.id === selectedId);
+    if (position < 0 || blocks.length < 2) return;
+    if (!window.confirm(`Ștergi scena ${position + 1}? Dispar și materialele și replicile ei de narare. Poți anula înainte de salvare.`)) return;
+    change({ type: 'deleteScene', sceneId: selectedId });
+    setElementId(null); setLineId(null); setSelectedId((blocks[position + 1] || blocks[position - 1]).id);
+  };
+  // The code is accepted only if the server can apply it.
+  const applyCode = async op => { await request(`/api/scenes/${videoId}/draft`, { ...payload, ops: [...ops, op] }); change(op); setElementId(null); };
 
   /* ---- Narration ---- */
   const editLine = (id, changes) => setScript(current => ({ ...current, segments: current.segments.map(line => line.id === id ? { ...line, ...changes } : line) }));
-  const selectLine = item => { setLineId(item.line.id); player?.pause?.(); seek(item.start); };
+  const selectLine = item => { setLineId(item.line.id); setElementId(null); player?.pause?.(); seek(item.start); };
   const addLine = sceneId => {
+    setElementId(null);
     const base = script || { voice: data.voice || 'Kore', style: '', segments: [] };
     const block = blocks.find(item => item.id === sceneId) || blocks[0];
     const own = placeLines(base, blocks).filter(item => item.line.sceneId === block?.id);
@@ -165,7 +213,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
   };
   const generateAll = async () => {
     setSpeaking('all'); setError('');
-    try { for (const line of script.segments) if (line.text.trim()) await generateLine(line); }
+    try { for (const line of spokenScript.segments) if (line.text.trim()) await generateLine(line); }
     catch (err) { setError(err.message); }
     finally { setSpeaking(''); }
   };
@@ -177,7 +225,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     } catch (err) { setError(err.message); }
     finally { setSpeaking(''); }
   };
-  const fitScenes = () => setOrder(current => { const fitted = new Map(fittedDurations(lines, blocks).map(item => [item.id, item.duration])); return current.map(item => ({ ...item, duration: Math.min(MAX_DURATION, fitted.get(item.id) ?? item.duration) })); });
+  const fitScenes = () => setOrder(list => { const fitted = new Map(fittedDurations(lines, blocks).map(item => [item.id, item.duration])); return list.map(item => ({ ...item, duration: Math.min(MAX_DURATION, fitted.get(item.id) ?? item.duration) })); });
   const startLineDrag = (event, item) => {
     if (event.button > 0) return;
     const origin = event.clientX;
@@ -190,7 +238,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
 
   const startResize = (event, block) => {
     event.preventDefault(); event.stopPropagation();
-    setLineId(null); setSelectedId(block.id);
+    setLineId(null); setElementId(null); setSelectedId(block.id);
     const origin = event.clientX, initial = Number(block.duration);
     trackPointer(move => setDuration(block.id, clampDuration(initial + (move.clientX - origin) / zoom)));
   };
@@ -203,20 +251,20 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
   const startMove = (event, block) => {
     if (event.button > 0) return;
     const origin = event.clientX;
-    let moved = false, current = order;
+    let moved = false, list = activeOrder;
     trackPointer(move => {
       if (!data.timingEditable || (!moved && Math.abs(move.clientX - origin) < 6)) return;
       moved = true;
       const at = (move.clientX - trackRef.current.getBoundingClientRect().left) / zoom;
-      const placed = layoutScenes(data.scenes, current);
-      const from = current.findIndex(item => item.id === block.id);
+      const placed = layoutScenes(scenes, list);
+      const from = list.findIndex(item => item.id === block.id);
       const over = placed.findIndex(item => at >= item.start && at < item.start + Number(item.duration));
       if (over < 0 || over === from) return;
       const middle = placed[over].start + Number(placed[over].duration) / 2;
       if (over > from ? at < middle : at > middle) return;
-      current = moveItem(current, from, over); setOrder(current);
+      list = moveItem(list, from, over); reorder(list);
     });
-    setLineId(null); setSelectedId(block.id);
+    setLineId(null); setElementId(null); setSelectedId(block.id);
   };
   const scrub = event => {
     const left = trackRef.current.getBoundingClientRect().left;
@@ -231,7 +279,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     else { if (timeRef.current >= total - 0.05) seek(0); player.play?.(); }
   };
   const close = () => { if (!saving && (!dirty || window.confirm('Renunți la modificările nesalvate?'))) onClose(); };
-  const reset = () => { setOrder(data.scenes.map(scene => ({ id: scene.id, duration: scene.duration }))); setTexts({}); setScript(openScript(data.script)); setLineId(null); };
+  const reset = () => { setOrder(data.scenes.map(scene => ({ id: scene.id, duration: scene.duration }))); edits.reset(); setScript(openScript(data.script)); setLineId(null); setElementId(null); };
   const save = async () => {
     setSaving(true); setError('');
     try { onSaved(await request(`/api/scenes/${videoId}/apply`, payload)); }
@@ -239,6 +287,9 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
   };
 
   const selectedLine = lines.find(item => item.line.id === lineId);
+  const sceneItems = elements[selectedId] || [];
+  const selectedElement = sceneItems.find(item => item.id === elementId);
+  const textFields = sceneItems.flatMap(item => item.texts.map(text => ({ item, text })));
   const narrationEnd = script ? Math.max(0, ...lines.map(item => item.end)) : data?.narrationDuration || 0;
   const cut = narrationEnd > total + 0.05;
   const overflowing = lines.some(item => item.overflow > 0.05);
@@ -248,32 +299,58 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
   const ticks = Array.from({ length: Math.floor(total / tickStep) + 1 }, (_, i) => i * tickStep);
   const width = Math.max(total, narrationEnd) * zoom + 40;
 
+  // Shortcuts work anywhere in the editor, except while typing.
+  const shortcut = useRef(null);
+  shortcut.current = event => {
+    if (codeOpen || /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName)) return;
+    const key = event.key.toLowerCase(), command = event.ctrlKey || event.metaKey;
+    if (command && key === 'z') { event.preventDefault(); if (event.shiftKey) edits.redo(); else edits.undo(); }
+    else if (command && key === 'y') { event.preventDefault(); edits.redo(); }
+    else if ((key === 'delete' || key === 'backspace') && selectedElement && selectedElement.kind !== 'scene') { event.preventDefault(); deleteElement(selectedElement.id); }
+  };
+  useEffect(() => {
+    const listener = event => shortcut.current(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
   return (
     <Modal wide title="Editor de scene și narare" onClose={close} actions={<>
       {dirty && <span className={styles.dirty}>Modificări nesalvate</span>}
+      <button type="button" className={styles.iconButton} onClick={edits.undo} disabled={!edits.canUndo || saving} aria-label="Anulează modificarea" title="Anulează (Ctrl+Z)"><Undo2 size={15} /></button>
+      <button type="button" className={styles.iconButton} onClick={edits.redo} disabled={!edits.canRedo || saving} aria-label="Refă modificarea" title="Refă (Ctrl+Shift+Z)"><Redo2 size={15} /></button>
       <button type="button" className={styles.button} onClick={reset} disabled={!dirty || saving}>Resetează</button>
-      <button type="button" className={styles.primary} onClick={save} disabled={!dirty || invalid || saving || !!speaking}>{saving ? (scriptChanged ? 'Se generează vocea și se salvează…' : 'Se salvează…') : 'Salvează ca versiune nouă'}</button>
+      <button type="button" className={styles.primary} onClick={save} disabled={!dirty || invalid || saving || !!speaking}>{saving ? (scriptChanged ? 'Se generează vocea și se salvează…' : ops.some(op => op.type === 'setSceneCode' || op.type === 'setDocument') ? 'Se verifică și se salvează…' : 'Se salvează…') : 'Salvează ca versiune nouă'}</button>
     </>}>
       {error && <p className={styles.error} role="alert">{error}</p>}
       {!data ? !error && <p className={styles.loading}>Se încarcă scenele…</p> : !data.scenes.length ? <p className={styles.loading}>Această compoziție nu are scene editabile.</p> : <div className={styles.editor}>
         <div className={styles.top}>
+          <SceneElements items={sceneItems} sceneId={selectedId} selectedId={elementId} assets={data.assets || []} canDeleteScene={blocks.length > 1}
+            onSelect={selectElement} onAdd={addElement} onDeleteScene={deleteScene} onCode={() => { player?.pause?.(); setCodeOpen(true); }} />
           <div className={styles.stage}>
             <div className={styles.frame} style={{ aspectRatio: `${data.width}/${data.height}` }}>
-              <hyperframes-player key={draft ? 'draft' : 'saved'} ref={setPlayer} class={styles.player} {...(draft ? { srcdoc: draft } : { src: `/api/video/${videoId}/composition` })} />
+              <PreviewPlayer source={dirty && draft?.html ? { srcdoc: draft.html } : { src: `/api/video/${videoId}/composition?edit=1` }} onPlayer={setPlayer} />
+              <StageOverlay player={player} selectedId={elementId} onSelect={selectElement} />
             </div>
           </div>
+          {codeOpen && <CodePanel sceneId={selectedId} sceneSource={(current?.code || data.code)?.[selectedId]} documentSource={current?.source || data.source}
+            stale={ops.length > 0 && draft?.key !== payloadKey} onApply={applyCode} onClose={() => setCodeOpen(false)} />}
+          {!selectedLine && selectedElement && <aside className={styles.inspector} aria-label="Proprietăți element">
+            <ElementInspector element={selectedElement} scene={byId.get(selectedId)} ops={ops} player={player} revision={draft?.key} fonts={data.fonts || []} assets={data.assets || []}
+              onChange={change} onSelect={selectElement} onDuplicate={() => duplicateElement(selectedElement.id)} onDelete={() => deleteElement(selectedElement.id)} />
+          </aside>}
           {selectedLine && <aside className={styles.inspector} aria-label="Proprietăți replică">
             <LineInspector script={script} item={selectedLine} position={lines.indexOf(selectedLine) + 1} count={lines.length}
               sceneNumber={blocks.findIndex(block => block.id === selectedLine.line.sceneId) + 1} busy={speaking === selectedLine.line.id}
               onChange={changes => editLine(selectedLine.line.id, changes)} onVoice={changes => setScript(current => ({ ...current, ...changes }))}
               onListen={() => listen(selectedLine.line)} onRetake={() => retake(selectedLine.line)} onDelete={() => deleteLine(selectedLine.line.id)} />
           </aside>}
-          {!selectedLine && selected && selectedBlock && <aside className={styles.inspector} aria-label="Proprietăți scenă">
+          {!selectedLine && !selectedElement && selected && selectedBlock && <aside className={styles.inspector} aria-label="Proprietăți scenă">
             <div className={styles.inspectorHeader}>
               <strong>Scena {index + 1} din {blocks.length}</strong>
               <div>
-                <button type="button" className={styles.iconButton} aria-label="Mută scena mai devreme" disabled={!data.timingEditable || index === 0} onClick={() => setOrder(current => moveItem(current, index, index - 1))}><ArrowLeft size={14} /></button>
-                <button type="button" className={styles.iconButton} aria-label="Mută scena mai târziu" disabled={!data.timingEditable || index === blocks.length - 1} onClick={() => setOrder(current => moveItem(current, index, index + 1))}><ArrowRight size={14} /></button>
+                <button type="button" className={styles.iconButton} aria-label="Mută scena mai devreme" disabled={!data.timingEditable || index === 0} onClick={() => reorder(moveItem(activeOrder, index, index - 1))}><ArrowLeft size={14} /></button>
+                <button type="button" className={styles.iconButton} aria-label="Mută scena mai târziu" disabled={!data.timingEditable || index === blocks.length - 1} onClick={() => reorder(moveItem(activeOrder, index, index + 1))}><ArrowRight size={14} /></button>
               </div>
             </div>
             <label className={styles.field}><span>Durată (secunde)</span>
@@ -281,13 +358,13 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
             </label>
             <p className={styles.muted}>Începe la {seconds(selectedBlock.start)}, se termină la {seconds(selectedBlock.start + Number(selectedBlock.duration))}.</p>
             {!data.timingEditable && <p className={styles.note}>Scenele se suprapun în această compoziție: se pot edita doar textele.</p>}
+            {sceneItems[0] && <button type="button" className={styles.button} onClick={() => selectElement(sceneItems[0].id)}><Layers size={14} /> Fundalul și stilul scenei</button>}
             <h3>Texte</h3>
-            {!selected.texts.length && <p className={styles.muted}>Scena nu conține text.</p>}
-            {selected.texts.map(text => {
-              const key = `${selected.id}:${text.index}`;
-              const label = `${textLabel(text.tag)} ${text.index + 1}`;
-              return <label className={styles.field} key={key}><span>{label}</span>
-                <textarea rows={text.value.length > 60 ? 3 : 1} maxLength={2000} value={texts[key] ?? text.value} onChange={event => setTexts(current => ({ ...current, [key]: event.target.value }))} />
+            {!textFields.length && <p className={styles.muted}>Scena nu conține text.</p>}
+            {textFields.map(({ item, text }, position) => {
+              const value = pendingText(ops, item.id, text.index) ?? text.value;
+              return <label className={styles.field} key={`${item.id}:${text.index}`}><span>{textLabel(item.tag)} {position + 1}</span>
+                <textarea rows={value.length > 60 ? 3 : 1} maxLength={2000} value={value} onChange={event => change({ type: 'setText', id: item.id, index: text.index, value: event.target.value })} />
               </label>;
             })}
             <h3>Narațiune în această scenă</h3>
@@ -307,7 +384,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
           <div className={styles.transport}>
             <button type="button" className={styles.iconButton} onClick={togglePlay} aria-label={playing ? 'Pauză' : 'Redare'}>{playing ? <Pause size={15} /> : <Play size={15} />}</button>
             <span className={styles.time}>{seconds(time)} / {seconds(total)}</span>
-            {draftError && <span className={styles.draftError}>{draftError}</span>}
+            {draftError && <span className={styles.draftError} role="alert">{draftError} {ops.length > 0 && <button type="button" className={styles.barButton} onClick={edits.undo}>Anulează ultima modificare</button>}</span>}
             <span className={styles.hint}>Trage marginea dreaptă pentru durată. Trage scena pentru reordonare.</span>
             <button type="button" className={styles.iconButton} aria-label="Micșorează timeline" onClick={() => setZoom(value => Math.max(15, value / 1.35))}><ZoomOut size={15} /></button>
             <button type="button" className={styles.iconButton} aria-label="Mărește timeline" onClick={() => setZoom(value => Math.min(320, value * 1.35))}><ZoomIn size={15} /></button>
@@ -318,7 +395,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
               <div className={styles.videoTrack}>
                 {blocks.map((block, i) => {
                   const scene = byId.get(block.id);
-                  const title = texts[`${block.id}:${scene.texts.findIndex(text => text.value === scene.title)}`] ?? scene.title;
+                  const title = scene.title;
                   return <div key={block.id} className={`${styles.block} ${block.id === selectedId ? styles.selected : ''}`} style={{ left: block.start * zoom, width: Number(block.duration) * zoom }}>
                     <button type="button" className={styles.blockBody} aria-pressed={block.id === selectedId} aria-label={`Scena ${i + 1}: ${title || 'fără titlu'}`} onPointerDown={event => startMove(event, block)} onClick={() => select(block)}>
                       <b>{String(i + 1).padStart(2, '0')} · {title || 'Fără titlu'}</b>

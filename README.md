@@ -215,6 +215,14 @@ Setarea video **Efecte 3D** (Automat / Mereu / Niciodată) decide dacă o compoz
 
 Compozițiile 3D sunt verificate static și în browser (`hyperframes check`), cu o singură corectare automată; ce rămâne apare ca avertisment lângă previzualizare. Randarea folosește WebGL software (fără GPU), de aceea limita de timp crește cu durata și rezoluția, până la 60 de minute. Modelele 3D încărcate de utilizator (GLB) nu sunt încă acceptate.
 
+## Editor de scene
+
+Din „Editează în timeline” poți selecta un element direct pe imagine sau din lista scenei și îi poți schimba textul, fontul (inclusiv câteva Google Fonts), culorile, fundalul, conturul, umbra, poziția, dimensiunea, ordinea și animația de apariție. Poți adăuga texte, forme, imagini și clipuri din „Materiale”, duplica și șterge elemente sau scene și edita HTML-ul unei scene ori al întregii compoziții. Anulare/refacere cu Ctrl+Z și Ctrl+Shift+Z.
+
+Editorul trimite o listă de operații (`server/src/services/element-editor.js`) peste compoziția versiunii; salvarea creează o versiune nouă. Elementele au un atribut stabil `data-edit-id`. Modificările de cod sunt încercate cu `hyperframes check` înainte de salvare. Scripturile adăugate pentru animații și resincronizare sunt în `timeline-scripts.js`; ele trebuie să funcționeze și în motorul de randare, care rulează scripturile după fonturi și pune un obiect intermediar în locul timeline-ului.
+
+Limite: ce desenează un script (conținutul unui canvas 3D) se editează doar ca întreg; mutarea cu mouse-ul nu există încă (poziția se dă din panou). Codul editat rulează în previzualizare cu drepturile aplicației.
+
 ## Known Limitations
 
 - No horizontal/vertical format detection for Reels vs landscape

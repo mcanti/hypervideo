@@ -81,7 +81,8 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
   const download = () => {
     const link = document.createElement('a');
     link.href = `/api/video/${videoId}/download`;
-    link.download = `www2video-${videoId.slice(0, 8)}.mp4`;
+    // The server names the file after the project, version and date.
+    link.download = '';
     document.body.appendChild(link); link.click(); link.remove();
   };
   const copyUrl = () => {

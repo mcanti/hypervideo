@@ -3,6 +3,7 @@
  * after generation and again before preview/render, so older versions heal too.
  */
 import { parseHtml, findRoot, classList, isInside, setAttribute, splice } from './composition-html.js';
+import { ensureAnimationScripts, healRetiming } from './timeline-scripts.js';
 
 const MEDIA = new Set(['video', 'img', 'audio']);
 const close = (a, b) => Math.abs(a - b) < 0.05;
@@ -84,5 +85,5 @@ function syncStageMedia(html) {
 }
 
 export function repairComposition(html) {
-  return syncStageMedia(hoistBackgroundVideos(replaceBackgroundFallback(html)));
+  return ensureAnimationScripts(healRetiming(syncStageMedia(hoistBackgroundVideos(replaceBackgroundFallback(html)))));
 }

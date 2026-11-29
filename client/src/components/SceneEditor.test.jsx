@@ -7,7 +7,9 @@ const scenes = [
   { id: 'a', start: 0, duration: 4, title: 'Unu', media: [], texts: [{ index: 0, tag: 'h1', value: 'Unu' }] },
   { id: 'b', start: 4, duration: 5, title: 'Doi', media: [], texts: [{ index: 0, tag: 'h2', value: 'Doi' }] },
 ];
-const data = { width: 1280, height: 720, duration: 9, timingEditable: true, narrationDuration: 8, scenes };
+const item = (id, kind, tag, texts = [], more = {}) => ({ id, kind, tag, label: texts[0] || tag, depth: kind === 'scene' ? 0 : 1, parentId: kind === 'scene' ? null : 'e1', texts: texts.map((value, index) => ({ index, value })), src: '', style: {}, anim: null, ...more });
+const elements = { a: [item('e1', 'scene', 'section'), item('e2', 'text', 'h1', ['Unu'])], b: [item('e3', 'scene', 'section'), item('e4', 'text', 'h2', ['Doi'], { parentId: 'e3' })] };
+const data = { width: 1280, height: 720, duration: 9, timingEditable: true, narrationDuration: 8, scenes, elements, fonts: ['Arial', 'Montserrat'], assets: [{ id: 'm1', name: 'Logo', kind: 'image', url: '/logo.png' }], source: '<html>doc</html>', code: { a: '<section id="a"></section>', b: '<section id="b"></section>' } };
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -41,6 +43,6 @@ describe('scene timeline', () => {
     fireEvent.click(save);
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ videoId: 'new' }));
     const body = JSON.parse(fetcher.mock.calls.find(([url]) => url.endsWith('/apply'))[1].body);
-    expect(body).toEqual({ scenes: [{ id: 'a', duration: 2.1 }, { id: 'b', duration: 5 }], texts: [{ sceneId: 'b', index: 0, value: 'Doi nou', original: 'Doi' }] });
+    expect(body).toEqual({ scenes: [{ id: 'a', duration: 2.1 }, { id: 'b', duration: 5 }], ops: [{ type: 'setText', id: 'e4', index: 0, value: 'Doi nou' }] });
   });
 });

@@ -3,7 +3,7 @@
  * applied as string splices so scripts, styles and formatting stay untouched.
  */
 const TOKEN = /<!--[\s\S]*?-->|<(script|style)\b(?:[^>"']|"[^"]*"|'[^']*')*>[\s\S]*?<\/\1\s*>|<![^>]*>|<\/([a-zA-Z][\w:-]*)\s*>|<([a-zA-Z][\w:-]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
-const VOID = new Set(['area','base','br','col','embed','hr','img','input','link','meta','source','track','wbr']);
+export const VOID = new Set(['area','base','br','col','embed','hr','img','input','link','meta','source','track','wbr']);
 const ATTR = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g;
 
 function parseAttributes(source) {
@@ -51,6 +51,9 @@ export function setAttribute(tag, name, value) {
   if (pattern.test(tag)) return tag.replace(pattern, (_match, space) => `${space}${next}`);
   return tag.replace(/\s*\/?>$/, tail => ` ${next}${tail}`);
 }
+
+/** Remove an attribute from an opening tag string. */
+export const removeAttribute = (tag, name) => tag.replace(new RegExp(`\\s+${name}(?:\\s*=\\s*(?:"[^"]*"|'[^']*'|[^\\s"'<>]+))?(?=[\\s/>])`, 'gi'), '');
 
 /** Apply non-overlapping {start,end,text} replacements. */
 export function splice(html, edits) {
