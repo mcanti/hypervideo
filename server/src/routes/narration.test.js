@@ -1,0 +1,105 @@
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import express from 'express';
+import request from 'supertest';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { getDb, saveAndClose } from '../services/video-db.js';
+import { createPipelineVersion } from '../services/version-pipeline.js';
+import projects from './projects.js';
+import narration from './narration.js';
+import { alignNarration } from '../services/narration-alignment.js';
+
+vi.mock('../services/narration-alignment.js', () => ({alignNarration: vi.fn(async () => [{text:'Salut',start:0.2,end:0.6,confidence:0.9}])}));
+let app, dir, projectId, versionId, videoId, parentHtml;
+beforeAll(async () => {
+  dir=await fs.mkdtemp(path.join(os.tmpdir(),'narration-api-'));
+  process.env.STUDIO_DIR=path.join(dir,'studio'); process.env.DB_PATH=path.join(dir,'video.db');
+  app=express(); app.use(express.json()); app.use('/api/projects',projects); app.use('/api/narration',narration);
+  app.use((err,_req,res,_next)=>res.status(500).json({error:err.message}));
+  projectId=(await request(app).post('/api/projects').send({name:'Narration'})).body.id;
+  videoId=randomUUID(); const work=path.join(dir,'composition'); await fs.mkdir(path.join(work,'audio'),{recursive:true});
+  const audio=path.join(work,'audio','narration.wav');
+  execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','sine=frequency=440:duration=2',audio]);
+  parentHtml='<!doctype html><html><body><div id="root" data-duration="2"><section id="scene-0" class="clip" data-start="0" data-duration="2"></section></div><script>window.__timelines={};window.__timelines["main"]=gsap.timeline({paused:true});</script><audio id="narration" src="audio/narration.wav"></audio></body></html>';
+  await fs.writeFile(path.join(work,'index.html'),parentHtml);
+  versionId=(await createPipelineVersion({projectId,videoId,prompt:'Salut'})).id;
+  const db=await getDb(); db.run("INSERT INTO videos (id,prompt,status,composition_path,tts_path,tts_text) VALUES (?,?,'composition_ready',?,?,?)",[videoId,'Salut',work,audio,'Salut']); await saveAndClose(db);
+});
+afterAll(async()=>{await fs.rm(dir,{recursive:true,force:true}); delete process.env.STUDIO_DIR; delete process.env.DB_PATH;});
+describe('narration version API',()=>{
+  it('edits and exports manual subtitles without adding narration or changing video audio',async()=>{
+    const id=randomUUID(), work=path.join(dir,'silent-composition');
+    await fs.mkdir(work,{recursive:true});
+    const original='<!doctype html><html><body><div id="root" data-composition-id="main" data-duration="4"><section id="scene-0" class="clip" data-start="0" data-duration="4"><video src="media/input.mp4" data-start="0" data-duration="4"></video></section></div><script>window.__timelines={};window.__timelines["main"]=gsap.timeline({paused:true});</script></body></html>';
+    await fs.writeFile(path.join(work,'index.html'),original);
+    const version=await createPipelineVersion({projectId,videoId:id,prompt:'Original video'});
+    const db=await getDb(); db.run("INSERT INTO videos (id,prompt,status,composition_path) VALUES (?,?,'composition_ready',?)",[id,'Original video',work]); await saveAndClose(db);
+    const base=`/api/narration/${projectId}/${version.id}`;
+    const state=await request(app).get(base); expect(state.status).toBe(200); expect(state.body.audioUrl).toBeNull(); expect(state.body.clips).toEqual([]); expect(state.body.sourceDuration).toBe(4);
+    expect((await request(app).post(`${base}/align`).send({transcript:'Salut'})).status).toBe(400);
+    expect((await request(app).post(`${base}/apply`).send({clips:[{type:'silence',duration:1}]})).status).toBe(400);
+    const child=await request(app).post(`${base}/apply`).send({cues:[{text:'Salut lume',start:1,end:3}],style:{fontSize:40}});
+    expect(child.status).toBe(201); expect(await fs.readFile(path.join(work,'index.html'),'utf8')).toBe(original);
+    const next=`/api/narration/${projectId}/${child.body.versionId}`;
+    const saved=await request(app).get(next); expect(saved.body.audioUrl).toBeNull(); expect(saved.body.cues[0].text).toBe('Salut lume');
+    expect((await request(app).get(`${next}/subtitles.srt`)).text).toContain('00:00:01,000 --> 00:00:03,000');
+    expect((await request(app).get(`${next}/subtitles.vtt`)).text).toContain('00:00:01.000 --> 00:00:03.000');
+    const childDb=await getDb(); const stmt=childDb.prepare('SELECT composition_path,tts_path FROM videos WHERE id=?'); stmt.bind([child.body.videoId]); stmt.step(); const childRow=stmt.getAsObject(); stmt.free(); childDb.close();
+    const html=await fs.readFile(path.join(childRow.composition_path,'index.html'),'utf8');
+    expect(childRow.tts_path).toBeNull(); expect(html).toContain('<video src="media/input.mp4"'); expect(html).toContain('Salut lume'); expect(html).not.toContain('<audio id="narration"');
+  });
+  it('loads audio and aligns actual source text through the aligner',async()=>{
+    const base=`/api/narration/${projectId}/${versionId}`;
+    const state=await request(app).get(base); expect(state.status).toBe(200); expect(state.body.sourceDuration).toBeCloseTo(2,1);
+    expect((await request(app).get(state.body.audioUrl)).status).toBe(200);
+    const result=await request(app).post(`${base}/align`).send({language:'ro'});
+    expect(result.status).toBe(200); expect(result.body.words[0].start).toBe(0.2); expect(result.body.cues[0].text).toBe('Salut');
+  });
+  it('applies cuts and captions to a new version without changing the parent',async()=>{
+    const base=`/api/narration/${projectId}/${versionId}`;
+    const response=await request(app).post(`${base}/apply`).send({clips:[{type:'source',start:0,end:1},{type:'silence',duration:0.5}],words:[{text:'Salut',start:0.2,end:0.6}],cues:[{text:'Salut <test>',start:0.2,end:0.8}],style:{fontSize:40,color:'#ffffff'}});
+    expect(response.status).toBe(201); expect(response.body.versionId).not.toBe(versionId);
+    expect(await fs.readFile(path.join(dir,'composition','index.html'),'utf8')).toBe(parentHtml);
+    const next=`/api/narration/${projectId}/${response.body.versionId}`;
+    const state=await request(app).get(next); expect(state.body.clips).toHaveLength(2);
+    const srt=await request(app).get(`${next}/subtitles.srt`); expect(srt.text).toContain('00:00:00,200 --> 00:00:00,800');
+    const db=await getDb(); const stmt=db.prepare('SELECT composition_path FROM videos WHERE id=?'); stmt.bind([response.body.videoId]); stmt.step(); const work=stmt.getAsObject().composition_path; stmt.free(); db.close();
+    const html=await fs.readFile(path.join(work,'index.html'),'utf8'); expect(html).toContain('Salut &lt;test&gt;'); expect(html).toContain('narration-cue-0');
+  });
+  it('rejects clips outside the recording and invalid subtitle timing',async()=>{
+    const base=`/api/narration/${projectId}/${versionId}`;
+    expect((await request(app).post(`${base}/apply`).send({clips:[{type:'source',start:0,end:10}]})).status).toBe(400);
+    expect((await request(app).post(`${base}/apply`).send({cues:[{text:'bad',start:2,end:3}]})).status).toBe(400);
+  });
+  it('recalculates cue timing after an inserted pause and does not fake unavailable alignment',async()=>{
+    const base=`/api/narration/${projectId}/${versionId}`;
+    const clips=[{type:'silence',duration:1},{type:'source',start:0,end:2}];
+    const words=[{text:'Salut',start:0.2,end:0.6}];
+    const calculated=await request(app).post(`${base}/recalculate`).send({clips,words});
+    expect(calculated.status).toBe(200); expect(calculated.body.cues[0]).toMatchObject({text:'Salut',start:1.2,end:1.6});
+    vi.mocked(alignNarration).mockRejectedValueOnce(new Error('WhisperX missing'));
+    const failed=await request(app).post(`${base}/align`).send({language:'ro'});
+    expect(failed.status).toBe(503); expect(failed.body.error).toContain('WhisperX missing');
+  });
+  it('requires acknowledgement for moving scenes and missing anchors, and preserves the parent',async()=>{
+    const base=`/api/narration/${projectId}/${versionId}`;
+    const words=[{id:'word-1',text:'Salut',start:0.2,end:0.6}];
+    const anchor={sceneId:'scene-0',sceneEdge:'start',wordId:'word-1',wordEdge:'start',occurrence:0,lastTime:0};
+    const payload={words,anchors:[anchor]};
+    expect((await request(app).post(`${base}/apply`).send(payload)).status).toBe(409);
+    const child=await request(app).post(`${base}/apply`).send({...payload,acknowledgeAnimationLimits:true});
+    expect(child.status).toBe(201);
+    const state=(await request(app).get(`/api/narration/${projectId}/${child.body.versionId}`)).body;
+    expect(state.scenes[0].start).toBe(0.2); expect(state.anchors[0]).toMatchObject({wordId:'word-1',lastTime:0.2,unresolved:false});
+    expect(await fs.readFile(path.join(dir,'composition','index.html'),'utf8')).toBe(parentHtml);
+    const missing={words,anchors:[{...anchor,lastTime:0.2}],clips:[{type:'source',start:1,end:2}]};
+    expect((await request(app).post(`${base}/apply`).send(missing)).status).toBe(409);
+    const fallback=await request(app).post(`${base}/apply`).send({...missing,acknowledgeMissingAnchors:true,acknowledgeAnimationLimits:true});
+    expect(fallback.status).toBe(201);
+    const fallbackState=(await request(app).get(`/api/narration/${projectId}/${fallback.body.versionId}`)).body;
+    expect(fallbackState.anchors[0]).toMatchObject({lastTime:0.2,unresolved:true});
+  });
+});

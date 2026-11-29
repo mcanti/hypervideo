@@ -26,6 +26,14 @@ import narrationRoutes from './routes/narration.js';
 app.use('/api/narration', narrationRoutes);
 import projectRoutes from './routes/projects.js';
 app.use('/api/projects', projectRoutes);
+import speechRoutes from './routes/speech.js';
+app.use('/api/speech', speechRoutes);
+import stockRoutes from './routes/stock.js';
+app.use('/api/stock', stockRoutes);
+import settingsRoutes from './routes/settings.js';
+app.use('/api/settings', settingsRoutes);
+import sceneRoutes from './routes/scenes.js';
+app.use('/api/scenes', sceneRoutes);
 import videoRoutes from './routes/video.js';
 app.use('/api/video', videoRoutes);
 import historyRoutes from './routes/history.js';
@@ -55,7 +63,7 @@ app.use('/api', notFoundHandler);
 // SPA fallback
 app.get('*', (req, res) => {
   res.sendFile(path.join(clientDist, 'index.html'), err => {
-    if (err) res.status(404).json({ error: 'not found' });
+    if (err && !res.headersSent) res.status(404).json({ error: 'not found' });
   });
 });
 

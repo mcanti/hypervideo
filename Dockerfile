@@ -24,6 +24,10 @@ ENV HYPERFRAMES_BROWSER_PATH=/usr/local/bin/chrome-headless-shell
 WORKDIR /app
 COPY server/package.json server/package-lock.json* ./server/
 RUN cd server && npm ci --omit=dev
+# The renderer is part of the image: without this every new container downloads
+# whatever version is newest. Keep it equal to the player and runtime version
+# used for previews (client/index.html, server composition-prepare.js).
+RUN PUPPETEER_SKIP_DOWNLOAD=true npm install -g hyperframes@0.9.106
 COPY server/ ./server/
 COPY scripts/align-narration.py ./scripts/align-narration.py
 COPY scripts/cleanup.js ./scripts/cleanup.js

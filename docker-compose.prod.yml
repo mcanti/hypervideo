@@ -1,0 +1,69 @@
+# Production stack for Coolify (Build Pack: Docker Compose, location /docker-compose.prod.yml).
+#
+# - No host ports: Coolify's proxy routes the domain to the `www2video` service on port 3017.
+# - Secrets come from the application's environment variables in Coolify.
+# - The data and renders volumes already exist on the server. They are declared external
+#   with their exact names, so a deploy can never start on new, empty volumes.
+#   On another server create them first: `docker volume create <name>`.
+
+services:
+  www2video:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    init: true # reaps the browser processes left behind by renders
+    # Headless Chrome moves frames through /dev/shm; Docker's 64 MB default is too small.
+    shm_size: 1gb
+    expose:
+      - "3017"
+    environment:
+      NODE_ENV: production
+      PORT: "3017"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?}
+      PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      MAX_CONCURRENT_GENERATIONS: ${MAX_CONCURRENT_GENERATIONS:-2}
+      MAX_QUEUE_DEPTH: ${MAX_QUEUE_DEPTH:-10}
+      DB_PATH: /app/server/data/www2video.db
+      PROJECTS_DIR: /app/server/data/projects
+      STUDIO_DIR: /app/server/data/studio
+      RENDERS_DIR: /app/server/renders
+      WHISPERX_URL: http://alignment:8080
+    volumes:
+      - www2video-data:/app/server/data
+      - www2video-renders:/app/server/renders
+    depends_on:
+      - alignment
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:3017/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # Word alignment for subtitles (WhisperX, CPU). Reachable only inside this stack.
+  # The first alignment downloads the language model into the `alignment-models` volume.
+  alignment:
+    build:
+      context: .
+      dockerfile: alignment/Dockerfile
+    restart: unless-stopped
+    init: true
+    volumes:
+      - alignment-models:/models
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=4)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  www2video-data:
+    external: true
+    name: wrdmfmt17rzr6idzabi6vfyy-www2video-data
+  www2video-renders:
+    external: true
+    name: wrdmfmt17rzr6idzabi6vfyy-www2video-renders
+  alignment-models:

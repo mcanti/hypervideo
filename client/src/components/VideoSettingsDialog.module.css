@@ -1,0 +1,12 @@
+.body { display:flex; flex-direction:column; gap:14px; padding:20px; }
+.note { margin:0; color:#777d91; font-size:12px; line-height:1.5; }
+.row { display:flex; flex-wrap:wrap; gap:14px; }
+.row > * { flex:1; min-width:160px; }
+.field { display:flex; flex-direction:column; gap:6px; color:#5f6478; font-size:12px; font-weight:600; }
+.field input:not([type="color"]), .field select { width:100%; padding:8px 10px; border:1px solid #e2e3eb; border-radius:8px; background:#fff; color:#1d2030; font:inherit; font-size:13px; font-weight:400; }
+.section { display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid #e8e8f0; border-radius:12px; }
+
+.section strong { font-size:13px; }
+.section small { color:#8b90a2; font-size:11px; }
+.check { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer; }
+.done { padding:8px 18px; border:0; border-radius:8px; background:#7667e8; color:#fff; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }

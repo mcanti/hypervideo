@@ -1,0 +1,8 @@
+.area { display:flex; flex-direction:column; gap:12px; border-radius:12px; outline:2px dashed transparent; outline-offset:6px; }
+.over { outline-color:#8271f4; background:#f4f1ff; }
+.box { position:relative; display:flex; flex-direction:column; align-items:center; gap:6px; padding:22px 14px; border:2px dashed #cfc9f2; border-radius:12px; background:#faf9ff; color:#6452c7; text-align:center; cursor:pointer; }
+.box:hover, .box:focus-within, .over .box { border-color:#8271f4; background:#f0edff; }
+.box strong { color:#2d2b40; font-size:14px; overflow-wrap:anywhere; }
+.box span { color:#777d91; font-size:12px; line-height:1.5; }
+.box input { position:absolute; width:1px; height:1px; opacity:0; }
+.disabled { opacity:.65; cursor:progress; }

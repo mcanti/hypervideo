@@ -1,0 +1,9 @@
+.git
+.env
+keys
+**/node_modules
+client/dist
+server/data
+server/renders
+*.db
+*.db.lock

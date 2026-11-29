@@ -20,7 +20,7 @@ www2video/
 │       │   └── history.js         History management
 │       ├── services/
 │       │   ├── composer.js        Gemini AI composition + subtitles
-│       │   ├── tts.js             Vertex AI TTS (text-to-speech)
+│       │   ├── tts.js             Gemini TTS (Gemini API key, or Vertex AI)
 │       │   ├── tts-cache.js       MD5-based TTS audio cache
 │       │   ├── hyperframes.js     HyperFrames rendering engine
 │       │   ├── website-scraper.js Chrome headless scraping + brand extraction
@@ -45,7 +45,7 @@ www2video/
 | util-linux `flock` | — | Required for safe shared database access; installed in the Docker image |
 | Docker | 24+ | For production deployment |
 | Gemini API Key | — | Get at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) |
-| Google Cloud Service Account | — | For Vertex AI TTS (text-to-speech) |
+| Google Cloud Service Account | — | Optional: run TTS through Vertex AI instead of the Gemini API |
 
 ## Quick Start (Development)
 
@@ -78,20 +78,20 @@ Acest fișier pornește separat API-ul cu `node --watch`, interfața Vite cu HMR
 docker compose -f docker-compose.dev.yml up --build
 ```
 
-Deschide `http://localhost:5173`; API-ul este disponibil și direct la `http://localhost:3017`. Porturile gazdei se pot schimba cu `DEV_CLIENT_PORT` și `DEV_API_PORT` în `.env`. Vite trimite cererile `/api` către containerul API. Modificările din `client/src` și `server/src` sunt preluate automat; după modificarea dependențelor sau a fișierelor Docker, reconstruiește cu `up --build`. `CHOKIDAR_USEPOLLING` este activ implicit pentru fișierele montate și poate fi setat la `false` în `.env` dacă nu este necesar.
+Deschide `http://localhost:5173`; API-ul este disponibil și direct la `http://localhost:3017`. Porturile gazdei se pot schimba cu `DEV_CLIENT_PORT` și `DEV_API_PORT` în `.env`. Vite trimite cererile `/api` către containerul API. Directoarele `client/` și `server/` sunt montate din copia de lucru, deci Vite actualizează pagina și API-ul repornește la fiecare salvare. `node_modules` rămâne în volume ale containerelor: după modificarea dependențelor rulează `up --build --renew-anon-volumes`, iar după modificarea fișierelor Docker `up --build`. Serviciul Python de aliniere nu se reîncarcă singur: folosește `restart alignment`. `CHOKIDAR_USEPOLLING` este activ implicit pentru fișierele montate și poate fi setat la `false` în `.env` dacă nu este necesar.
 
-Nararea vocală prin Vertex AI este opțională la pornire: pentru a o folosi, pune fișierul de service account în `./keys/service-account.json` și configurează `GCLOUD_PROJECT` în `.env`. Directorul `./keys` este creat dacă lipsește și este ignorat de Git; poți folosi alt director cu `DEV_KEYS_DIR`. Fără chei, aplicația pornește, dar funcțiile care au nevoie de serviciile respective nu vor fi disponibile. Prima aliniere WhisperX descarcă modelul necesar și poate dura mai mult.
+Nararea vocală este un script pe replici (text rostit exact + mod de rostire), generat cu `gemini-3.8-flash-tts` și aceeași cheie `GEMINI_API_KEY`; replicile se editează în timeline. Opțional, pentru a trece prin Vertex AI, pune fișierul de service account în `./keys/service-account.json` și configurează `GCLOUD_PROJECT` în `.env`; dacă fișierul există, are prioritate. Directorul `./keys` este creat dacă lipsește și este ignorat de Git; poți folosi alt director cu `DEV_KEYS_DIR`. Fără chei, aplicația pornește, dar funcțiile care au nevoie de serviciile respective nu vor fi disponibile. Căutarea de materiale stock (tab-ul „Materiale”) folosește Pexels pentru video și imagini (`PEXELS_API_KEY` în `.env`, apoi `docker compose -f docker-compose.dev.yml up -d api`) și Openverse pentru audio, fără cheie. Imaginile site-ului ales ca identitate vizuală se salvează în materialele proiectului. Setările generale (watermark, valori implicite) se editează din interfață și se păstrează în `STUDIO_DIR/settings.json`. Prima aliniere WhisperX descarcă modelul necesar și poate dura mai mult.
 
 Datele proiectelor, randările și modelele sunt păstrate în volumele separate ale proiectului `www2video-dev`. `docker compose -f docker-compose.dev.yml down` oprește containerele și păstrează volumele; nu folosi `down -v` dacă dorești să păstrezi datele.
 
-## Production Deployment (Docker)
+## Producție (Coolify)
+
+În Coolify, aplicația folosește **Build Pack: Docker Compose**, cu fișierul `/docker-compose.prod.yml` și domeniul atribuit serviciului `www2video` pe portul 3017. Variabile necesare: `GEMINI_API_KEY` (obligatorie) și `PEXELS_API_KEY`. Volumele de date și randări sunt externe și trebuie să existe pe server. Fișierul trebuie să fie în ramura din care construiește Coolify înainte de a seta domeniul. `docker-compose.yml` este configurația veche, pentru o gazdă cu Caddy.
+
+Local, aceeași configurație se verifică după crearea celor două volume externe:
 
 ```bash
-# Build and run
-docker-compose up -d
-
-# Check health
-curl http://localhost:3017/health
+docker compose -f docker-compose.prod.yml --env-file .env up -d --build
 ```
 
 ### Environment Variables

@@ -6,7 +6,8 @@ const KEY_PATH = process.env.TTS_SERVICE_ACCOUNT_PATH || process.env.TTS_SERVICE
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'gen-lang-client-0575393893';
 const LOCATION = 'us-central1';
 const TTS_MODEL = 'gemini-3.1-flash-tts-preview';
-const TTS_API = `https://${LOCATION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${LOCATION}/publishers/google/models/${TTS_MODEL}:generateContent`;
+const VERTEX_API = `https://${LOCATION}-aiplatform.googleapis.com/v1/projects/${PROJECT_ID}/locations/${LOCATION}/publishers/google/models/${TTS_MODEL}:generateContent`;
+const GEMINI_API = `https://generativelanguage.googleapis.com/v1beta/models/${TTS_MODEL}:generateContent`;
 
 /**
  * Convert PCM Int16 buffer to WAV format
@@ -40,11 +41,23 @@ function pcmToWav(pcmBuffer, sampleRate = 24000, numChannels = 1, bitsPerSample 
 }
 
 /**
- * Generate TTS audio using Vertex AI Gemini TTS Preview
- * Returns WAV audio buffer (converted from PCM @ 24kHz)
+ * Vertex AI is used when a service account key file is present; otherwise the
+ * Gemini API with GEMINI_API_KEY (the same key that generates compositions).
+ * A missing Docker bind-mount source shows up as a directory, hence isFile().
+ */
+async function resolveEndpoint() {
+  const hasKeyFile = await fs.stat(KEY_PATH).then(info => info.isFile(), () => false);
+  if (hasKeyFile) return { name: 'Vertex AI', url: VERTEX_API, headers: { Authorization: `Bearer ${await getAccessToken()}` } };
+  if (process.env.GEMINI_API_KEY) return { name: 'Gemini API', url: GEMINI_API, headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY } };
+  throw new Error('TTS is not configured: set GEMINI_API_KEY or provide a service account key file.');
+}
+
+/**
+ * Generate TTS audio using Gemini TTS.
+ * Returns a WAV audio buffer (converted from PCM, 24kHz by default).
  */
 export async function generateTTS(text, voice = 'Kore') {
-  const token = await getAccessToken();
+  const endpoint = await resolveEndpoint();
 
   const body = {
     contents: [{
@@ -61,31 +74,28 @@ export async function generateTTS(text, voice = 'Kore') {
     }
   };
 
-  const response = await fetch(TTS_API, {
+  const response = await fetch(endpoint.url, {
     method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${token}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { ...endpoint.headers, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(30000),
+    signal: AbortSignal.timeout(120000),
   });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => '');
-    throw new Error(`Vertex AI TTS error ${response.status}: ${errText.slice(0, 300)}`);
+    throw new Error(`${endpoint.name} TTS error ${response.status}: ${errText.slice(0, 300)}`);
   }
 
   const data = await response.json();
-  const base64Data = data.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+  const inline = data.candidates?.[0]?.content?.parts?.[0]?.inlineData;
 
-  if (!base64Data) {
-    throw new Error('Vertex AI TTS returned no audio data');
+  if (!inline?.data) {
+    throw new Error(`${endpoint.name} TTS returned no audio data`);
   }
 
-  // Gemini TTS returns PCM Int16 @ 24kHz — convert to WAV
-  const pcm = Buffer.from(base64Data, 'base64');
-  return pcmToWav(pcm);
+  const audio = Buffer.from(inline.data, 'base64');
+  if (audio.toString('ascii', 0, 4) === 'RIFF') return audio;
+  return pcmToWav(audio, Number(inline.mimeType?.match(/rate=(\d+)/)?.[1]) || 24000);
 }
 
 /**

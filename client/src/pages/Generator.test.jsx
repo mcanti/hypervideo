@@ -48,7 +48,7 @@ describe('Generator Component', () => {
 
   it('renders the generate button', () => {
     renderWithI18n(<Generator />);
-    expect(screen.getByText(/Generează video/)).toBeInTheDocument();
+    expect(screen.getByText(/Generează script/)).toBeInTheDocument();
   });
 
   it('has prompt textarea', () => {
@@ -64,14 +64,13 @@ describe('Generator Component', () => {
 
     expect(screen.getByText('Durată (sec)')).toBeInTheDocument();
     expect(screen.getByText('Rezoluție')).toBeInTheDocument();
-    expect(screen.getByText('Narare audio')).toBeInTheDocument();
+    expect(screen.getByLabelText('Public țintă')).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Narare audio');
   });
 
   it('shows voice selector when audio narration is enabled', () => {
     renderWithI18n(<Generator />);
-    // Open settings
-    const settingsBtn = screen.getByText('Setări');
-    fireEvent.click(settingsBtn);
+    fireEvent.click(screen.getByRole('tab', { name: /Narare/ }));
 
     // Enable audio narration
     const audioCheckbox = screen.getByLabelText(/Narare audio/);
@@ -83,7 +82,7 @@ describe('Generator Component', () => {
 
   it('disables generate button when prompt is empty', () => {
     renderWithI18n(<Generator />);
-    const btn = screen.getByText(/Generează video/);
+    const btn = screen.getByText(/Generează script/);
     expect(btn).toBeDisabled();
   });
 
@@ -102,7 +101,7 @@ describe('Generator Component', () => {
     const textarea = screen.getByPlaceholderText(/Descrie videoclipul/);
     await user.type(textarea, 'Test video');
 
-    const btn = screen.getByText(/Generează video/);
+    const btn = screen.getByText(/Generează script/);
     expect(btn).not.toBeDisabled();
     await user.click(btn);
 

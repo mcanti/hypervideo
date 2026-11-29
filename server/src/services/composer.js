@@ -1,21 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const LOGO_PATH = path.resolve(__dirname, '../assets/logo-inv.png');
-
-// Cache the logo as data URI so composition HTML is self-contained (works with file:// in Chrome headless)
-let LOGO_DATA_URI = null;
-try {
-  if (fs.existsSync(LOGO_PATH)) {
-    const buf = fs.readFileSync(LOGO_PATH);
-    LOGO_DATA_URI = `data:image/png;base64,${buf.toString('base64')}`;
-  }
-} catch (e) {
-  console.warn('[composer] Could not read local logo:', e.message);
-}
+import { repairComposition } from './composition-repair.js';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
@@ -43,21 +27,10 @@ export async function composeFromPrompt(prompt, options = {}) {
   // Build video-specific instructions
   const videoInstructions = stockVideos.length > 0
     ? `\n## Stock Video Footage — you MUST use the provided video clips as background footage
-- ${stockVideos.length > 1 ? 'Place each video in a different scene' : 'Place the video as a background element in one or more scenes'}
-- Use <video> elements with these attributes:
-  • src="URL" — use the exact URL from the list below
-  • muted — always muted (audio will be handled separately)
-  • loop — loop if the clip is shorter than the scene
-  • style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;"
-- Layer text and graphics ON TOP of the video (z-index:2 over the video at z-index:1)
-- If multiple videos provided, use scene-appropriate ones — match the description
-- If only one video is provided, it can span the entire composition as a continuous background
-- Dim the video slightly (filter:brightness(0.5) or overlay a semi-transparent gradient) so text remains readable
+- ${stockVideos.length > 1 ? 'Use each video as the background of a different scene' : 'Use the video as the background of one or more scenes'}
 - Available stock videos:
 ${stockVideos.map((v, i) => `  ${i + 1}. src="${v.compositionUrl || v.url}" — ${v.description}`).join('\n')}
-
-|- Format for each video element:
-  <video id="stock-{i}" src="{url}" muted loop style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:1;"></video>`
+- Keep the footage clearly visible: darken only behind text`
     : ((options.mediaUrls?.length || options.projectAssets?.some(asset => asset.kind === 'video')) ? '\n- User-provided media may be used as image or video elements where appropriate.' : '\n- NO video elements in the HTML (we add them separately)');
 
   const systemPrompt = `You are a HyperFrames composition expert. Generate ONLY the HTML content for a video composition.
@@ -99,6 +72,14 @@ IMPORTANT — You MUST follow the HyperFrames pattern EXACTLY:
 |- Output ONLY the complete HTML starting with <!DOCTYPE html>, ending with </html>
 |- NO markdown fences, NO backticks, NO explanations, NO code blocks
 ${videoInstructions}
+
+## Video elements (only when videos are provided)
+- A <video> is NEVER nested inside a scene section. It is a direct child of #root, placed immediately BEFORE the section it belongs to
+- Format: <video id="video-0" data-scene="scene-0" src="..." muted playsinline loop data-start="0" data-duration="M" data-track-index="0" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:0;"></video>
+- data-start and data-duration equal those of its scene
+- A section above a video has a transparent background
+- Footage and photos must be clearly visible: place a gradient only behind text, with at most 0.55 opacity elsewhere; never cover a whole video with a dark layer
+
 |- NOTĂ: Watermark-ul logo al aplicației e adăugat automat de sistem — NU include watermark-ul aplicației în HTML
 |- Dacă primești un logo al site-ului/clientului (brand logo), îl poți include ca element vizual în compoziție (ex: în colț, în ultima scenă, ca element decorativ)
 `;
@@ -110,6 +91,16 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
   const brandSection = [];
   if (options.projectAssets?.length) {
     brandSection.push(`Project assets are copied alongside the composition. Use the exact relative paths below, not external URLs. Use assets where requested in the brief. For video and audio use HyperFrames media timing attributes; do not invent files:\n${options.projectAssets.map(a => `- ${a.name} (${a.kind}): ${a.path}`).join('\n')}`);
+  }
+  const siteMaterials = options.projectAssets?.filter(a => options.siteAssetIds?.includes(a.id)) || [];
+  if (siteMaterials.length) {
+    brandSection.push(`These materials are real images from the brand's website (logo, screenshots, photos). Prefer them over invented mockups wherever they illustrate a scene; skip the ones that do not fit:\n${siteMaterials.map(a => `- ${a.name}: ${a.path}`).join('\n')}`);
+  }
+  for (const [label, value] of [['Target audience', options.audience], ['Visual style', options.creativeStyle], ['Goal and key message', options.creativeGoal]]) {
+    if (typeof value === 'string' && value.trim()) brandSection.push(`${label}: ${value.trim().slice(0, 500)}`);
+  }
+  if (options.projectAssets?.some(a => a.kind === 'audio')) {
+    brandSection.push(`When the brief uses an audio asset (music or sound effect), add it as a direct child of #root with a unique id: <audio id="audio-1" src="media/..." data-start="0" data-duration="${duration}" data-track-index="11" data-volume="0.25"></audio>. Each further audio element uses the next track index. Set data-start and data-duration to the moment it should be heard; keep background music at data-volume 0.25 so a voiceover stays clear.`);
   }
   if (options.mediaUrls?.length) {
     brandSection.push(`The user supplied these direct media URLs. Use them as image or video elements as appropriate to the user's brief. Preserve each URL exactly and do not invent additional assets:\n${options.mediaUrls.map((url, i) => `${i + 1}. ${url}`).join('\n')}`);
@@ -250,24 +241,15 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
         );
       }
 
-      // Fix 9: Ensure body has bg matching root background (fallback for clip edges)
+      // Fix 9: page background fallback for clip edges. It must be CSS: an extra
+      // element before #root is treated by HyperFrames as the composition root.
       const rootBgMatch = html.match(/background:\s*(#[a-fA-F0-9]{3,6})/);
       if (rootBgMatch) {
-        const rootBg = rootBgMatch[1];
-        html = html.replace(
-          /(<body[^>]*>)/i,
-          (match, tag) => `${tag}\n<div id="bg-fallback" style="position:fixed;inset:0;background:${rootBg};z-index:-1;"></div>`
-        );
+        html = html.replace('</head>', `  <style id="www2video-page-background">html,body{margin:0;background:${rootBgMatch[1]};}</style>\n</head>`);
       }
 
-      // Fix 10: Add watermark overlay if not already present
-      const WATERMARK_URL = LOGO_DATA_URI || 'https://cognitum.ro/assets/logo-inv.png';
-      if (!html.includes('watermark')) {
-        html = html.replace(
-          '</body>',
-          `  <img src="${WATERMARK_URL}" style="position:absolute;bottom:20px;right:20px;width:100px;opacity:0.5;z-index:999;pointer-events:none;" alt="watermark" />\n</body>`
-        );
-      }
+      // Fix 10: media structure the renderer can play (watermark is added at preview/render)
+      html = repairComposition(html);
 
       return html;
     } catch (err) {

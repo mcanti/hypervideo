@@ -1,0 +1,11 @@
+.panel { display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid #e6e6ef; border-radius:14px; background:#fff; }
+.header { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.header h3 { margin:0; font-size:15px; }
+.header button { display:flex; align-items:center; gap:6px; padding:8px 12px; border:0; border-radius:9px; background:#1f7a5a; color:#fff; font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
+.muted { margin:0; color:#818596; font-size:12px; line-height:1.5; }
+.lines { display:flex; flex-direction:column; gap:7px; margin:0; padding-left:20px; font-size:13px; line-height:1.55; }
+.lines p { margin:0; }
+.lines small { color:#1f7a5a; font-style:italic; }
+.warning { margin:0; padding:9px 11px; border-radius:8px; background:#fff5de; color:#84550c; font-size:12px; line-height:1.5; }
+.legacy { max-height:120px; overflow:auto; margin:0; color:#5f6478; font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; }
+.error { margin:0; color:#b42318; font-size:12px; }

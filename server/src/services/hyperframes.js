@@ -4,6 +4,7 @@ import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { normalizeCompositionDuration } from './composition-duration.js';
+import { prepareComposition } from './composition-prepare.js';
 
 const RENDERS_DIR = process.env.RENDERS_DIR || '/app/server/renders';
 
@@ -69,11 +70,11 @@ export class HyperFramesEngine {
    * Render the composition
    */
   async render({ quality = 'draft', fps = 30, variables = {} } = {}) {
-    // Normalize legacy projects too; this is idempotent and keeps the saved
-    // composition's preview metadata aligned with the output duration.
+    // Normalize legacy projects too and apply the current watermark; both steps
+    // are idempotent and keep the saved composition aligned with the output.
     const compositionPath = path.join(this.workDir, 'index.html');
     const original = await fs.readFile(compositionPath, 'utf8');
-    const normalized = normalizeCompositionDuration(original);
+    const normalized = await prepareComposition(original);
     if (normalized !== original) await fs.writeFile(compositionPath, normalized, 'utf8');
     const projectName = path.basename(this.workDir);
     const outputDir = path.join(RENDERS_DIR, projectName);

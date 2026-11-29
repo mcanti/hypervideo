@@ -20,6 +20,13 @@
     "hide_html": "Hide",
     "empty": "No active generation. Start one to see details here."
   },
+  "tabs": {
+    "brief": "Brief",
+    "media": "Media",
+    "adjust": "AI edit",
+    "narration": "Narration",
+    "versions": "Versions"
+  },
   "sections": {
     "settings": "Settings"
   },
@@ -34,23 +41,7 @@
     "website_url_label": "Website URL",
     "website_url_placeholder": "https://example.com",
     "subtitles": "Subtitles",
-    "stock_video": "Use stock video clips on topic",
-    "stock_provider_label": "Stock video provider",
-    "pexels_key_label": "Pexels API Key",
-    "pixabay_key_label": "Pixabay API Key",
-    "coverr_key_label": "Coverr API Key",
-    "api_key_placeholder": "Enter API key",
-    "stock_api_key_label": "API Key",
-    "stock_api_key_placeholder": "Enter API key...",
-    "stock_pixabay_hint": "Get a free API key at pixabay.com/api/docs/",
-    "stock_coverr_hint": "Get a free API key at api.coverr.co",
-    "stock_pexels_hint": "Get a free API key at pexels.com/api/",
-    "stock_search_label": "Search stock footage",
-    "stock_search_placeholder": "keywords...",
-    "stock_no_results": "No results found",
-    "search": "Search",
-    "searching": "Searching...",
-    "generate": "Generate video",
+    "generate": "Generate script",
     "generating": "Generating..."
   },
   "error": {
@@ -74,6 +65,7 @@
     "waiting": "Preparing..."
   },
   "preview": {
+    "audio_missing": "Video has no narration audio:",
     "composition_title": "Composition preview",
     "open_new_tab": "Open in new tab",
     "narration": "Narration",
@@ -82,7 +74,10 @@
     "error_player": "Error loading player"
   },
   "actions": {
-    "generate_new": "Generate new",
+    "render_mp4": "Render MP4",
+    "render_again": "Render again",
+    "render_again_hint": "Apply current settings (e.g. watermark) to a new MP4",
+    "generate_new": "Generate script",
     "download_mp4": "Download MP4",
     "copy_url": "Copy URL",
     "copied": "Copied!",

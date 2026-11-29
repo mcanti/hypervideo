@@ -1,0 +1,24 @@
+.content { padding:20px; display:flex; flex-direction:column; gap:20px; }
+.section { display:flex; flex-direction:column; gap:14px; border:1px solid #e8e8f0; border-radius:12px; padding:16px; }
+.section h3 { margin:0; font-size:15px; }
+.columns { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.2fr); gap:20px; align-items:start; }
+.controls { display:flex; flex-direction:column; gap:12px; margin:0; padding:0; border:0; min-width:0; }
+.controls:disabled { opacity:.45; }
+.check, .segment label { display:flex; align-items:center; gap:8px; font-size:13px; cursor:pointer; }
+.segment, .row { display:flex; gap:16px; flex-wrap:wrap; }
+.row > * { flex:1; min-width:130px; }
+.field { display:flex; flex-direction:column; gap:6px; font-size:12px; color:#5f6478; min-width:0; }
+.field input[type="text"], .field input[type="number"], .field select { width:100%; padding:8px 10px; border:1px solid #e2e3eb; border-radius:8px; font:inherit; font-size:13px; color:#1d2030; background:#fff; }
+.grid { display:grid; grid-template-columns:repeat(3,34px); gap:4px; }
+.grid button { height:26px; border:1px solid #d9d9e6; border-radius:6px; background:#f7f7fa; cursor:pointer; }
+.grid button[aria-pressed="true"] { background:#7667e8; border-color:#7667e8; }
+.stage { position:relative; aspect-ratio:16/9; container-type:inline-size; overflow:hidden; border-radius:10px; background:linear-gradient(135deg,#171a2b,#2d3b52); }
+.mark { position:absolute; line-height:1.2; }
+.mark img { display:block; height:auto; }
+.mark span { display:block; white-space:nowrap; font-weight:700; text-shadow:0 1px 4px rgba(0,0,0,.6); }
+.hint { margin:8px 0 0; font-size:12px; color:#777d91; line-height:1.5; }
+.save { padding:8px 18px; border:0; border-radius:8px; background:#7667e8; color:#fff; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }
+.save:disabled { opacity:.5; cursor:not-allowed; }
+.link { align-self:flex-start; padding:0; border:0; background:none; color:#5946c3; font:inherit; font-size:12px; cursor:pointer; text-decoration:underline; }
+.error { margin:0; padding:10px 12px; border-radius:8px; background:#fff0ef; color:#a12626; font-size:13px; }
+@media (max-width:700px) { .columns { grid-template-columns:1fr; } }

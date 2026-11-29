@@ -1,0 +1,44 @@
+.stage { display:flex; flex-direction:column; min-width:0; min-height:0; background:#f7f7fa; }
+.bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; min-height:52px; padding:8px 14px; border-bottom:1px solid #e8e8f0; background:#fff; }
+.title { display:flex; align-items:baseline; gap:8px; font-size:13px; }
+.title small { color:#8b90a2; font-size:11px; }
+.actions { display:flex; flex-wrap:wrap; gap:6px; }
+.button, .primary { display:inline-flex; align-items:center; gap:6px; padding:7px 11px; border:1px solid #e2e3eb; border-radius:8px; background:#fff; color:#4f5468; font:inherit; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }
+.button:hover:not(:disabled), .button[aria-pressed="true"] { border-color:#8271f4; color:#5946c3; background:#f4f1ff; }
+.primary { background:#15803d; border-color:#15803d; color:#fff; }
+.primary:hover:not(:disabled) { filter:brightness(1.1); }
+.button:disabled, .primary:disabled { opacity:.5; cursor:not-allowed; }
+
+/* The frame takes the largest size of the video's own ratio that fits. */
+.viewport { flex:1; min-height:260px; display:flex; align-items:center; justify-content:center; padding:16px; background:#14151f; container-type:size; }
+.frame { position:relative; width:min(100cqw, calc(100cqh * var(--ratio))); aspect-ratio:var(--ratio); }
+.media { display:block; width:100%; height:100%; border:0; background:#000; }
+.safeOverlay { position:absolute; inset:10%; z-index:3; border:1px dashed rgba(255,255,255,.9); box-shadow:0 0 0 1px rgba(0,0,0,.3); pointer-events:none; }
+.placeholder { display:flex; flex-direction:column; align-items:center; gap:12px; max-width:420px; color:#a9adc2; font-size:13px; line-height:1.6; text-align:center; overflow-wrap:anywhere; }
+.placeholder p { margin:0; }
+.placeholder progress { width:220px; height:6px; accent-color:#8271f4; }
+.spin { color:#8271f4; animation:spin .8s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+
+.details { display:flex; flex-direction:column; gap:10px; max-height:42%; overflow:auto; padding:0 14px; }
+.details > :first-child { margin-top:12px; }
+.details > :last-child { margin-bottom:12px; }
+.error, .warning { display:flex; align-items:flex-start; gap:8px; flex-shrink:0; margin:0; padding:10px 12px; border-radius:9px; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+.error { background:#fff0ef; color:#a12626; }
+.warning { background:#fff5de; color:#84550c; }
+.scenes { flex-shrink:0; font-size:13px; }
+.scenesHeader { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.sceneList { display:flex; gap:8px; overflow-x:auto; padding-top:8px; }
+.sceneList button { flex:0 0 150px; display:flex; flex-direction:column; align-items:flex-start; gap:4px; min-width:0; padding:9px; border:1px solid #e4e3ee; border-radius:9px; background:#fff; text-align:left; cursor:pointer; font:inherit; }
+.sceneList button:hover { border-color:#8876e4; background:#f2efff; }
+.sceneList span { color:#8876e4; font-size:10px; font-weight:700; }
+.sceneList b { width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:11px; }
+.sceneList small { color:#8b8da0; font-size:11px; }
+.narration { flex-shrink:0; color:#5f6478; font-size:12px; }
+.narration summary { cursor:pointer; font-weight:600; }
+.narration p { margin:8px 0 0; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+@media (max-width:1100px) {
+  .viewport { flex:none; height:65vh; }
+  .details { max-height:none; }
+}

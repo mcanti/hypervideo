@@ -1,220 +1,94 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useTranslation } from '../i18n/useTranslation.jsx';
 import styles from './Generator.module.css';
 import { scheduleDraft, flushDraft, readPendingDraft } from './projectDraft.js';
+import { initialState, sameForm, versionForm } from './versionForm.js';
+import VideoSettingsDialog from '../components/VideoSettingsDialog.jsx';
+import NarrationSettings from '../components/NarrationSettings.jsx';
+import { useVideoStatus } from '../hooks/useVideoStatus.js';
 import NarrationEditor from '../components/NarrationEditor.jsx';
+import ScriptSummary from '../components/ScriptSummary.jsx';
 import CompareVersions from '../components/CompareVersions.jsx';
+import SceneEditor from '../components/SceneEditor.jsx';
+import MentionTextarea from '../components/MentionTextarea.jsx';
+import PreviewStage from '../components/PreviewStage.jsx';
+import VersionList, { versionKind, versionNumber } from '../components/VersionList.jsx';
+import Modal from '../components/Modal.jsx';
 
 // ── Lucide Icons ──
 import {
-  Sparkles, Settings, Play, Pause, RotateCcw, Download, Copy, Check,
-  X, ChevronDown, Clock, Bug, Maximize2, ExternalLink, Trash2,
-  Volume2, Subtitles, Globe, Languages, Loader, AlertCircle,
-  CheckCircle, Eye, Plus, FileText, Monitor,
+  Sparkles, Settings, X, Loader, Monitor, Dices,
+  PenLine, Images, Wand2, AudioLines, History,
 } from 'lucide-react';
 
-const API = '';
-const LS_KEY = 'www2video_history';
+const STATUS_MODE = { generating: 'generating', rendering: 'rendering', composition_ready: 'preview_composition', ready: 'preview', failed: 'error' };
+const TABS = [['brief', PenLine], ['media', Images], ['adjust', Wand2], ['narration', AudioLines], ['versions', History]];
+// Without a project there is nothing to hold materials or versions.
+const STANDALONE_TABS = TABS.filter(([name]) => name === 'brief' || name === 'narration');
+const IN_PROGRESS = ['generating', 'rendering'];
 
-/* ========== HOOKS ========== */
+const assetIdsIn = text => [...new Set([...text.matchAll(/@\[([^\]]+)\]\(([0-9a-f-]{36})\)/gi)].map(match => match[2]))];
 
-function usePollStatus(videoId, onReady) {
-  const [status, setStatus] = useState(null);
-
-  useEffect(() => {
-    if (!videoId) return;
-    let cancelled = false;
-    let timer;
-
-    const poll = async () => {
-      try {
-        const res = await fetch(`${API}/api/video/${videoId}/status`);
-        const data = await res.json();
-        if (cancelled) return;
-        setStatus(data);
-
-        if (data.status === 'ready' || data.status === 'failed' || data.status === 'composition_ready') {
-          if (onReady) onReady(data);
-          if (data.status === 'ready' || data.status === 'failed') return;
-        }
-        timer = setTimeout(poll, 1500);
-      } catch {
-        if (!cancelled) timer = setTimeout(poll, 3000);
-      }
-    };
-
-    poll();
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [videoId]);
-
-  return status;
+async function send(url, body) {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const data = await response.json();
+  if (response.ok === false || data.error) throw new Error(data.error || 'Solicitarea nu a putut fi finalizată.');
+  return data;
 }
 
-/* ========== HISTORY UTILS ========== */
-
-function loadHistory() {
-  try { return JSON.parse(localStorage.getItem(LS_KEY) || '[]'); }
-  catch { return []; }
-}
-
-function saveToHistory(v) {
-  const list = loadHistory().filter(item => item.id !== v.id);
-  list.unshift({
-    id: v.id, prompt: v.prompt, status: v.status, duration: v.duration || 10,
-    width: v.width || 1280, height: v.height || 720, audioPrompt: v.audioPrompt || '',
-    useAudio: v.useAudio || false, useSubtitles: v.useSubtitles || false,
-    voiceName: v.voiceName || 'Kore', useWebsite: v.useWebsite || false,
-    sourceUrl: v.sourceUrl || '', created_at: v.created_at || new Date().toISOString(),
+export default function Generator({ project = null, projectTitle = null, projectActions = null, assetsPanel = null, onProjectRefresh = () => {}, settingsRevision = 0, debugOpen = false, onDebugClose = () => {} }) {
+  const { t, lang } = useTranslation();
+  const versions = project?.versions || [];
+  const [initial] = useState(() => {
+    const draft = readPendingDraft(project?.id) || {brief:project?.brief || '',settings:project?.settings || {}};
+    return { ...initialState(draft, versions), settings: draft.settings };
   });
-  localStorage.setItem(LS_KEY, JSON.stringify(list.slice(0, 20)));
-}
 
-/* ========== CONSTANTS ========== */
-
-const GEMINI_VOICES = [
-  { name: 'Kore', label: 'Female / Firm, strong, authoritative yet approachable' },
-  { name: 'Aoede', label: 'Female / Breezy, light and airy, melodic' },
-  { name: 'Autonoe', label: 'Female / Bright, clear and optimistic' },
-  { name: 'Callirrhoe', label: 'Female / Easy-going, relaxed and natural' },
-  { name: 'Despina', label: 'Female / Smooth, polished and flowing' },
-  { name: 'Erinome', label: 'Female / Clear, crisp and precise' },
-  { name: 'Gacrux', label: 'Female / Mature, warm and seasoned' },
-  { name: 'Laomedeia', label: 'Female / Upbeat, energetic and lively' },
-  { name: 'Leda', label: 'Female / Youthful, fresh and friendly' },
-  { name: 'Pulcherrima', label: 'Female / Forward, direct and confident' },
-  { name: 'Sadachbia', label: 'Female / Lively, spirited and bright' },
-  { name: 'Schedar', label: 'Female / Even, balanced and steady' },
-  { name: 'Sulafat', label: 'Female / Warm, gentle and reassuring' },
-  { name: 'Umbriel', label: 'Female / Easy-going, casual and natural' },
-  { name: 'Vindemiatrix', label: 'Female / Gentle, soft and calming' },
-  { name: 'Zephyr', label: 'Female / Bright, clear and fresh' },
-  { name: 'Achernar', label: 'Female / Soft, gentle and soothing' },
-  { name: 'Puck', label: 'Male / Upbeat, lively and energetic' },
-  { name: 'Charon', label: 'Male / Informative, calm and professional' },
-  { name: 'Fenrir', label: 'Male / Excitable, dynamic and expressive' },
-  { name: 'Alnilam', label: 'Male / Firm, strong and grounded' },
-  { name: 'Orus', label: 'Male / Firm, solid and confident' },
-  { name: 'Algenib', label: 'Male / Gravelly, rich and textured' },
-  { name: 'Algieba', label: 'Male / Smooth, mellow and flowing' },
-  { name: 'Achird', label: 'Male / Friendly, warm and approachable' },
-  { name: 'Enceladus', label: 'Male / Breathy, intimate and close' },
-  { name: 'Iapetus', label: 'Male / Clear, crisp and articulate' },
-  { name: 'Rasalgethi', label: 'Male / Informative, educational and precise' },
-  { name: 'Sadaltager', label: 'Male / Knowledgeable, authoritative yet approachable' },
-  { name: 'Zubenelgenubi', label: 'Male / Casual, laid-back and conversational' },
-];
-
-const RESOLUTIONS = [
-  { value: '1280x720', label: '1280×720 (HD)' },
-  { value: '1920x1080', label: '1920×1080 (Full HD)' },
-  { value: '2560x1440', label: '2560×1440 (2K)' },
-  { value: '720x1280', label: '720×1280 (Reels)' },
-  { value: '1080x1920', label: '1080×1920 (Full Reels)' },
-  { value: '1080x1080', label: '1080×1080 (Square)' },
-];
-
-/* ========== HELPERS ========== */
-
-function fmtTime(seconds) {
-  const m = Math.floor(seconds / 60);
-  const s = Math.floor(seconds % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-const canInteract = (s) => s === 'ready' || s === 'failed' || s === 'composition_ready';
-
-const stepGroups = {
-  'queued': -1, 'initializing': 0, 'initialized': 0,
-  'generating_composition': 1, 'composition_ai': 1, 'composition_done': 1,
-  'generating_audio': 1, 'audio_done': 1, 'audio_skip': 1,
-  'writing_composition': 2, 'validating': 3, 'lint_warning': 3, 'validated': 3,
-  'composition_ready': 3, 'rendering_video': 4, 'finalizing': 5,
-  'fetching_website': 0, 'extracting_identity': 1, 'saving_identity': 2,
-  'ready': 6, 'failed': 6,
-};
-
-/* ========== STATUS ICON ========== */
-
-const StatusIcon = ({ status }) => {
-  if (status === 'ready') return <CheckCircle size={16} className={styles.iconGreen} />;
-  if (status === 'composition_ready') return <Eye size={16} className={styles.iconPurple} />;
-  if (status === 'failed') return <AlertCircle size={16} className={styles.iconRed} />;
-  return <Loader size={16} className={styles.iconSpin} />;
-};
-
-/* ========== MAIN COMPONENT ========== */
-
-export default function Generator({ project = null, onProjectRefresh = () => {} }) {
-  const { t, lang, toggleLang } = useTranslation();
-  const [initialDraft] = useState(() => readPendingDraft(project?.id) || {brief:project?.brief || '',settings:project?.settings || {}});
-
-  /* ---- State ---- */
-  const [prompt, setPrompt] = useState(initialDraft.brief);
-  const [mentionQuery, setMentionQuery] = useState(null);
-  const [mentionStart, setMentionStart] = useState(0);
-  const promptRef = useRef(null);
-  const [parentVersion, setParentVersion] = useState(null);
-  const [adjustment, setAdjustment] = useState('');
-  const [adjustMention, setAdjustMention] = useState(null);
-  const adjustRef = useRef(null);
+  /* ---- Brief and settings: the working copy of one version (baseId) ---- */
+  const [form, setForm] = useState(initial.form);
+  const [baseId, setBaseId] = useState(initial.base?.id || null);
+  const change = (key, value) => setForm(current => ({ ...current, [key]: value }));
+  const { brief: prompt, audience, creativeStyle, creativeGoal, duration, width, height, useAudio, voiceName } = form;
+  const setPrompt = value => change('brief', value);
+  const base = versions.find(version => version.id === baseId) || null;
+  const modified = !!base && !sameForm(form, versionForm(base));
+  const numberOf = version => versionNumber(version, versions);
+  // Unsent edits of versions the user has moved away from.
+  const stash = useRef(new Map());
   const [saveState, setSaveState] = useState('');
-  const [audience, setAudience] = useState(initialDraft.settings.audience || '');
-  const [creativeStyle, setCreativeStyle] = useState(initialDraft.settings.creativeStyle || '');
-  const [creativeGoal, setCreativeGoal] = useState(initialDraft.settings.creativeGoal || '');
-  const [brandColor, setBrandColor] = useState(initialDraft.settings.brandColor || '#7667e8');
-  const [brandFont, setBrandFont] = useState(initialDraft.settings.brandFont || 'Arial');
   const [assisting, setAssisting] = useState(false);
   const [suggestion, setSuggestion] = useState('');
   const [assistError, setAssistError] = useState('');
   const [storyboard, setStoryboard] = useState([]);
   const [storyboarding, setStoryboarding] = useState(false);
-  const [url, setUrl] = useState(initialDraft.settings.sourceUrl || '');
-  const [duration, setDuration] = useState(initialDraft.settings.duration ?? 10);
-  const [width, setWidth] = useState(initialDraft.settings.width ?? 1280);
-  const [height, setHeight] = useState(initialDraft.settings.height ?? 720);
-  const [useWebsite, setUseWebsite] = useState(initialDraft.settings.useWebsite ?? false);
-  const [useAudio, setUseAudio] = useState(initialDraft.settings.useAudio ?? false);
-  const [useSubtitles, setUseSubtitles] = useState(initialDraft.settings.useSubtitles ?? false);
-  const [audioPrompt, setAudioPrompt] = useState(initialDraft.settings.audioPrompt ?? '');
-  const [voiceName, setVoiceName] = useState(initialDraft.settings.voiceName ?? 'Kore');
-  const [videoId, setVideoId] = useState(null);
-  const [mode, setMode] = useState('idle');
-  const [history, setHistory] = useState(loadHistory);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  /* ---- Current video ---- */
+  const [videoId, setVideoId] = useState(initial.base?.videoId || null);
+  const [status, resubscribe] = useVideoStatus(videoId);
+  const [pending, setPending] = useState(false);
+  const [startingRender, setStartingRender] = useState(false);
   const [error, setError] = useState('');
-  const [historyStatus, setHistoryStatus] = useState(null);
-  const [debugOpen, setDebugOpen] = useState(false);
+  const mode = pending ? 'generating' : !videoId ? 'idle' : STATUS_MODE[status?.status] || 'loading';
+  const isBusy = mode === 'generating' || mode === 'rendering';
+
+  /* ---- Workspace ---- */
+  const [tab, setTab] = useState('brief');
+  const [narrationOpened, setNarrationOpened] = useState(false);
+  const [adjustment, setAdjustment] = useState('');
+  const [editor, setEditor] = useState(null);
+  const [comparing, setComparing] = useState(false);
   const [debugHtml, setDebugHtml] = useState('');
   const [showDetails, setShowDetails] = useState(false);
-  const [copiedUrl, setCopiedUrl] = useState(false);
-  const [historyExpanded, setHistoryExpanded] = useState(false);
-  const previewRef = useRef(null);
-  const playerRef = useRef(null);
-  const [previewExpanded, setPreviewExpanded] = useState(false);
-  const [playerReady, setPlayerReady] = useState(false);
-  const [playerDuration, setPlayerDuration] = useState(0);
-  const [scenes, setScenes] = useState([]);
-  const [showSafeArea, setShowSafeArea] = useState(false);
-  const [safeWarning, setSafeWarning] = useState(false);
+  const isDebug = window.location.search.includes('debug=true');
 
-  /* ---- Stock video state ---- */
-  const [useStockVideo, setUseStockVideo] = useState(false);
-  const [stockProvider, setStockProvider] = useState('pexels');
-  const [stockApiKeys, setStockApiKeys] = useState({});
-  const [stockSearchQuery, setStockSearchQuery] = useState('');
-  const [stockSearchResults, setStockSearchResults] = useState([]);
-  const [stockSearchError, setStockSearchError] = useState('');
-  const [stockSearching, setStockSearching] = useState(false);
-  const [selectedStockUrl, setSelectedStockUrl] = useState('');
+  const tabs = project ? TABS : STANDALONE_TABS;
+  const currentVersion = versions.find(version => version.videoId && version.videoId === videoId) || null;
+  const versionReady = !!currentVersion && ['preview', 'preview_composition', 'rendering'].includes(mode);
 
-  /* ---- Video custom controls ---- */
-  const [videoPlaying, setVideoPlaying] = useState(false);
-  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
-  const [videoDuration, setVideoDuration] = useState(0);
-
-  /* ── SINGLE collapsible settings section ── */
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const latestDraft = useRef(null);
-  latestDraft.current = { brief:prompt, settings:{...initialDraft.settings,duration,width,height,useWebsite,useAudio,useSubtitles,audioPrompt,voiceName,sourceUrl:url,brandColor,brandFont,audience,creativeStyle,creativeGoal} };
+  const { brief: draftBrief, ...draftSettings } = form;
+  latestDraft.current = { brief: draftBrief, settings: { ...initial.settings, ...draftSettings, draftVersionId: baseId, draftDirty: modified } };
 
   // Keep project saves ordered and flush before navigation, duplication or export.
   useEffect(() => {
@@ -227,145 +101,108 @@ export default function Generator({ project = null, onProjectRefresh = () => {} 
   useEffect(() => {
     if (!project) return;
     scheduleDraft(project.id, latestDraft.current, setSaveState);
-  }, [project?.id, prompt, duration, width, height, useWebsite, useAudio, useSubtitles, audioPrompt, voiceName, url, brandColor, brandFont, audience, creativeStyle, creativeGoal]);
+  }, [project?.id, form, baseId, modified]);
 
-  const assetIdsIn = text => [...new Set([...text.matchAll(/@\[([^\]]+)\]\(([0-9a-f-]{36})\)/gi)].map(match => match[2]))];
-  const handlePromptChange = event => {
-    const value = event.target.value; const caret = event.target.selectionStart;
-    setPrompt(value);
-    const match = value.slice(0, caret).match(/(?:^|\s)@([^\s@\[\]]*)$/);
-    if (match && project) { setMentionQuery(match[1].toLowerCase()); setMentionStart(caret - match[1].length - 1); }
-    else setMentionQuery(null);
-  };
-  const insertMention = asset => {
-    const caret = promptRef.current?.selectionStart ?? prompt.length;
-    const token = `@[${asset.name.replace(/[\[\]]/g, '')}](${asset.id})`;
-    setPrompt(prompt.slice(0, mentionStart) + token + ' ' + prompt.slice(caret));
-    setMentionQuery(null); promptRef.current?.focus();
-  };
-  const handleAdjustmentChange = event => {
-    const value = event.target.value, caret = event.target.selectionStart;
-    setAdjustment(value);
-    const match = value.slice(0, caret).match(/(?:^|\s)@([^\s@\[\]]*)$/);
-    setAdjustMention(match ? { query:match[1].toLowerCase(), start:caret - match[1].length - 1 } : null);
-  };
-  const insertAdjustMention = asset => {
-    const caret = adjustRef.current?.selectionStart ?? adjustment.length;
-    const token = `@[${asset.name.replace(/[\[\]]/g, '')}](${asset.id})`;
-    setAdjustment(adjustment.slice(0, adjustMention.start) + token + ' ' + adjustment.slice(caret));
-    setAdjustMention(null); adjustRef.current?.focus();
-  };
-
-  const isDebug = window.location.search.includes('debug=true');
-
-  /* ---- Polling callback ---- */
-  const handlePollReady = (data) => {
-    if (data.status === 'composition_ready' || data.status === 'ready' || data.status === 'failed') {
-      const list = loadHistory();
-      const idx = list.findIndex(item => item.id === videoId);
-      if (idx !== -1 && list[idx].status !== 'ready' && list[idx].status !== 'failed') {
-        list[idx].status = data.status;
-        localStorage.setItem(LS_KEY, JSON.stringify(list.slice(0, 20)));
-        setHistory(loadHistory());
-      }
-    }
-    if (data.status === 'composition_ready') setMode('preview_composition');
-    else if (data.status === 'ready') setMode('preview');
-    else if (data.status === 'failed') { setError(data.error || t('error.generation_failed')); setMode('error'); }
-  };
-
-  const status = usePollStatus(
-    (mode === 'generating' || mode === 'rendering' || mode === 'preview_composition') ? videoId : null,
-    handlePollReady
-  );
-
-  /* ---- Fetch debug HTML ---- */
+  // A job may rewrite its version's brief and settings. The form follows the
+  // version it was loaded from, unless the user has typed something since.
+  const synced = useRef(initial.base ? { id: initial.base.id, form: versionForm(initial.base) } : null);
   useEffect(() => {
-    if (!videoId || (mode !== 'preview' && mode !== 'preview_composition')) return;
-    if (!debugOpen && !isDebug) return;
+    if (!base) return;
+    const next = versionForm(base), previous = synced.current;
+    if (previous?.id === base.id && !sameForm(previous.form, next) && sameForm(form, previous.form)) setForm(next);
+    synced.current = { id: base.id, form: next };
+  }, [project?.versions, baseId]);
+
+  useEffect(() => {
+    if (!debugOpen || !videoId || (mode !== 'preview' && mode !== 'preview_composition')) return;
     (async () => {
       try {
-        const res = await fetch(`${API}/api/video/${videoId}/preview`);
+        const res = await fetch(`/api/video/${videoId}/composition`);
         if (res.ok) setDebugHtml(await res.text());
       } catch {}
     })();
-  }, [videoId, mode, debugOpen, isDebug]);
+  }, [videoId, mode, debugOpen]);
 
-  /* ---- Load history video ---- */
-  const loadHistoryVideo = async (v) => {
-    setVideoId(v.id);
-    if (v.status === 'generating') setMode('generating');
-    else setMode(v.status === 'composition_ready' ? 'preview_composition' : 'preview');
-    setPrompt(v.prompt || '');
-    setDuration(v.duration || 10); setWidth(v.width || 1280); setHeight(v.height || 720);
-    setUseAudio(v.useAudio || false); setUseSubtitles(v.useSubtitles || false);
-    setAudioPrompt(v.audioPrompt || ''); setVoiceName(v.voiceName || 'Kore');
-    setUseWebsite(v.useWebsite || false); setUrl(v.sourceUrl || '');
-    setUseStockVideo(v.useStockVideo || false); setStockProvider(v.stockProvider || 'pexels');
-    setStockSearchQuery(v.stockSearchQuery || ''); setSelectedStockUrl(v.selectedStockUrl || '');
-    setHistoryStatus(null); setError(''); setHistoryExpanded(false);
-    try {
-      const res = await fetch(`${API}/api/video/${v.id}/status`);
-      const data = await res.json();
-      setHistoryStatus(data);
-      if (data.tts_text) { setUseAudio(true); setAudioPrompt(data.tts_text); }
-      if (data.tts_voice) setVoiceName(data.tts_voice);
-    } catch {}
+  const refreshProject = () => { if (project) Promise.resolve(onProjectRefresh()).catch(err => setError(err.message)); };
+  const showVideo = id => { setError(''); setDebugHtml(''); setVideoId(id); };
+  const openTab = name => { setTab(name); if (name === 'narration') setNarrationOpened(true); };
+  const onTabKey = event => {
+    const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0;
+    if (!step) return;
+    const index = (tabs.findIndex(([name]) => name === tab) + step + tabs.length) % tabs.length;
+    openTab(tabs[index][0]);
+    event.currentTarget.children[index].focus();
   };
 
-  const handleDeleteHistory = async (e, id) => {
-    e.stopPropagation(); e.preventDefault();
-    try { await fetch(`${API}/api/video/${id}`, { method: 'DELETE' }); } catch {}
-    const list = loadHistory().filter(item => item.id !== id);
-    localStorage.setItem(LS_KEY, JSON.stringify(list));
-    setHistory(loadHistory());
+  /* ---- Versions ---- */
+  const loadVersion = version => {
+    if (version.id === baseId) return;
+    if (modified) stash.current.set(baseId, form); else stash.current.delete(baseId);
+    // Remember what was loaded, so a newer copy of the version can replace it.
+    synced.current = { id: version.id, form: versionForm(version) };
+    setForm(stash.current.get(version.id) || synced.current.form); setBaseId(version.id);
+    setSuggestion(''); setStoryboard([]);
   };
+  const openVersion = version => { showVideo(version.videoId); loadVersion(version); refreshProject(); };
 
-  /* ---- Stock video search ---- */
-  const handleStockSearch = async () => {
-    const q = stockSearchQuery.trim();
-    if (!q) return;
-    setStockSearching(true);
-    setStockSearchError('');
-    setStockSearchResults([]);
+  // Anything that finishes while it is on screen may have changed the project.
+  const seen = useRef({});
+  useEffect(() => {
+    if (!status) return;
+    const before = seen.current;
+    seen.current = { videoId: status.videoId, status: status.status };
+    if (before.videoId === status.videoId && IN_PROGRESS.includes(before.status) && !IN_PROGRESS.includes(status.status)) refreshProject();
+  }, [status?.videoId, status?.status]);
+
+  // When a job finishes, the brief and settings switch to the version it created:
+  // an adjustment or a surprise rewrites them on the server.
+  const job = useRef(null);
+  const latest = useRef(null);
+  latest.current = { form, videoId };
+  const followJob = (id, keepDraft) => {
+    job.current = { videoId: id, form, keep: keepDraft && modified ? { id: baseId, form } : null };
+  };
+  useEffect(() => {
+    const finished = job.current;
+    if (!finished || status?.videoId !== finished.videoId || !['composition_ready', 'ready'].includes(status.status)) return;
+    job.current = null;
+    Promise.resolve(onProjectRefresh()).then(next => {
+      const version = next?.versions?.find(item => item.videoId === finished.videoId);
+      if (!version || latest.current.videoId !== finished.videoId) return;
+      if (finished.keep) stash.current.set(finished.keep.id, finished.keep.form);
+      // Edits typed while the job ran are kept and show as changes to the new version.
+      if (sameForm(latest.current.form, finished.form)) setForm(versionForm(version));
+      setBaseId(version.id);
+    }).catch(err => setError(err.message));
+  }, [status?.videoId, status?.status]);
+
+  const handleDeleteVersion = async version => {
+    if (!window.confirm(`Ștergi definitiv versiunea v${numberOf(version)}, cu videoclipul ei? Materialele proiectului rămân.`)) return;
+    setError('');
     try {
-      const res = await fetch(`${API}/api/video/stock/search`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: q,
-          provider: stockProvider,
-          per_page: 15,
-          min_duration: 3,
-        }),
-      });
-      const data = await res.json();
-      if (data.error) {
-        setStockSearchError(data.error);
-      } else if (data.items && data.items.length > 0) {
-        setStockSearchResults(data.items);
-        // Auto-select first result
-        setSelectedStockUrl(data.items[0].url);
-      } else {
-        setStockSearchError(t('form.stock_no_results'));
+      const response = await fetch(`/api/projects/${project.id}/versions/${version.id}`, { method: 'DELETE' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Versiunea nu a putut fi ștearsă.');
+      stash.current.delete(version.id);
+      const next = versions.find(item => item.id !== version.id && item.videoId) || null;
+      if (videoId === version.videoId) showVideo(next?.videoId || null);
+      if (baseId === version.id) {
+        // Unsent edits are kept; otherwise the form follows the version now shown.
+        if (next && !modified) {
+          synced.current = { id: next.id, form: versionForm(next) };
+          setForm(synced.current.form);
+        }
+        setBaseId(next?.id || null);
       }
-    } catch (err) {
-      setStockSearchError(err.message);
-    } finally {
-      setStockSearching(false);
-    }
+      refreshProject();
+    } catch (err) { setError(err.message); }
   };
 
-  /* ---- Generate ---- */
+  /* ---- Actions ---- */
   const handleAssist = async () => {
     setAssisting(true); setAssistError(''); setSuggestion('');
     try {
-      const res = await fetch(`${API}/api/video/prompt-assist`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, audience, style: creativeStyle, goal: creativeGoal, duration, language: lang }),
-      });
-      const data = await res.json();
-      if (!res.ok || data.error) throw new Error(data.error || 'Assistant unavailable');
+      const data = await send('/api/video/prompt-assist', { prompt, audience, style: creativeStyle, goal: creativeGoal, duration, language: lang });
       setSuggestion(data.prompt);
     } catch (err) { setAssistError(err.message); }
     finally { setAssisting(false); }
@@ -373,634 +210,186 @@ export default function Generator({ project = null, onProjectRefresh = () => {} 
 
   const handleStoryboard = async () => {
     setStoryboarding(true); setAssistError('');
-    try {
-      const res = await fetch(`${API}/api/video/storyboard`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({prompt,duration})});
-      const data = await res.json(); if (!res.ok || data.error) throw new Error(data.error || 'Storyboard unavailable');
-      setStoryboard(data.scenes);
-    } catch (err) { setAssistError(err.message); } finally { setStoryboarding(false); }
+    try { setStoryboard((await send('/api/video/storyboard', {prompt,duration})).scenes); }
+    catch (err) { setAssistError(err.message); } finally { setStoryboarding(false); }
   };
 
-  const handleGenerate = async () => {
+  /** Start a job that produces a new video and follow it. */
+  const startJob = async (url, body, { onStarted, keepDraft = false } = {}) => {
+    setPending(true); setError('');
+    try {
+      const data = await send(url, body);
+      followJob(data.videoId, keepDraft); showVideo(data.videoId); onStarted?.(); refreshProject();
+    } catch (err) { setError(err.message); }
+    finally { setPending(false); }
+  };
+
+  const handleGenerate = () => {
     const text = prompt.trim();
     if (!text) return;
-    setVideoId(null); setMode('generating'); setError(''); setDebugHtml('');
-    const options = { quality: 'draft', duration, width, height, useAudio, useSubtitles, voiceName };
-    options.brandColors = [brandColor]; options.brandFonts = [brandFont];
+    // The version stores these options, so its brief and settings can be reopened.
+    const options = { quality: 'draft', audience, creativeStyle, creativeGoal, duration: Number(duration) || 10, width, height, useAudio, voiceName,
+      useWebsite: form.useWebsite, brandColor: form.brandColor, brandFont: form.brandFont, brandColors: [form.brandColor], brandFonts: [form.brandFont] };
     if (project) { options.projectId = project.id; options.assetIds = assetIdsIn(text); }
-    if (audioPrompt.trim()) options.audioPrompt = audioPrompt.trim();
-    if (useWebsite && url.trim()) options.sourceUrl = url.trim();
-    if (useStockVideo && selectedStockUrl) {
-      options.stockVideoUrl = selectedStockUrl;
-      options.stockProvider = stockProvider;
-    }
-    try {
-      const res = await fetch(`${API}/api/video/generate`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: text, options }),
-      });
-      const data = await res.json();
-      if (data.error) { setError(data.error); setMode('error'); return; }
-      setVideoId(data.videoId);
-      if (project) Promise.resolve(onProjectRefresh()).catch(err => setError(err.message));
-      saveToHistory({ id: data.videoId, prompt: text, status: 'generating', duration, width, height, useAudio, useSubtitles, audioPrompt: audioPrompt.trim(), voiceName, useWebsite, sourceUrl: url.trim(), useStockVideo, stockProvider, stockSearchQuery: stockSearchQuery.trim(), selectedStockUrl, created_at: new Date().toISOString() });
-      setHistory(loadHistory());
-    } catch (err) { setError(err.message); setMode('error'); }
+    if (useAudio && form.audioPrompt.trim()) options.audioPrompt = form.audioPrompt.trim();
+    if (useAudio && form.narrationStyle.trim()) options.narrationStyle = form.narrationStyle.trim();
+    if (form.useWebsite && form.sourceUrl.trim()) options.sourceUrl = form.sourceUrl.trim();
+    startJob('/api/video/generate', { prompt: text, options });
   };
 
-  const handleAdjust = async () => {
-    if (!project || !parentVersion?.videoId || !adjustment.trim()) return;
-    setMode('generating'); setError('');
-    try {
-      const response = await fetch(`/api/video/${parentVersion.videoId}/adjust`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({projectId:project.id,parentVersionId:parentVersion.id,instruction:adjustment,assetIds:assetIdsIn(adjustment)})});
-      const data = await response.json();
-      if (!response.ok || data.error) throw new Error(data.error || 'Adjust failed');
-      setVideoId(data.videoId); setAdjustment(''); setParentVersion(null); Promise.resolve(onProjectRefresh()).catch(err => setError(err.message));
-    } catch (err) { setError(err.message); setMode('error'); }
+  const handleAdjust = () => {
+    if (!currentVersion || !adjustment.trim()) return;
+    startJob(`/api/video/${currentVersion.videoId}/adjust`,
+      { projectId: project.id, parentVersionId: currentVersion.id, instruction: adjustment, assetIds: assetIdsIn(adjustment) },
+      { onStarted: () => setAdjustment(''), keepDraft: true });
   };
 
-  const handleRenderMP4 = async () => {
+  const handleSurprise = () => {
+    if (!currentVersion) return;
+    startJob(`/api/video/${currentVersion.videoId}/surprise`, { projectId: project.id, parentVersionId: currentVersion.id }, { keepDraft: true });
+  };
+
+  const handleRender = async () => {
     if (!videoId) return;
-    setMode('rendering'); setError('');
-    try {
-      const res = await fetch(`${API}/api/video/${videoId}/render`, { method: 'POST' });
-      const data = await res.json();
-      if (data.error) { setError(data.error); setMode('preview_composition'); return; }
-    } catch (err) { setError(err.message); setMode('preview_composition'); }
+    setError(''); setStartingRender(true);
+    try { await send(`/api/video/${videoId}/render`); resubscribe(); }
+    catch (err) { setError(err.message); }
+    finally { setStartingRender(false); }
   };
 
-  const handleDownload = () => {
-    if (!videoId) return;
-    const a = document.createElement('a');
-    a.href = `${API}/api/video/${videoId}/download`;
-    a.download = `www2video-${videoId.slice(0, 8)}.mp4`;
-    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  const handleNewVersion = result => { setEditor(null); followJob(result.videoId, true); showVideo(result.videoId); refreshProject(); };
+
+  const briefPanel = <>
+    {isDebug && (
+      <div className={styles.debugQuickPanel}>
+        <span>{t('debug.title')}</span>
+        <button type="button" onClick={() => setForm(current => ({ ...current, brief: t('lumi.prompt'), duration: 10, useAudio: true, audioPrompt: t('lumi.narration'), useWebsite: true, sourceUrl: 'https://lumi.bot' }))} className={styles.btnOutlineSm}>
+          {t('debug.load_defaults')}
+        </button>
+      </div>
+    )}
+    {base && <div className={modified ? styles.modified : styles.baseInfo} role="status">
+      {modified ? <><span>Modificat față de v{numberOf(base)}. „Generează script” creează o versiune nouă.</span><button type="button" onClick={() => { stash.current.delete(base.id); setForm(versionForm(base)); }}>Revino la v{numberOf(base)}</button></>
+        : <span>Brief-ul și setările versiunii v{numberOf(base)} · {versionKind(base)}</span>}
+    </div>}
+    <div className={styles.heading}><h2>{lang === 'ro' ? 'Ce vrei să creezi?' : 'What will you create?'}</h2><span className={styles.saveState}>{project ? saveState : ''}</span></div>
+    <MentionTextarea
+      value={prompt}
+      onChange={setPrompt}
+      assets={project?.assets || null}
+      placeholder={t('form.prompt_placeholder')}
+      aria-label="Brief"
+      rows={7}
+      className={styles.promptTextarea}
+    />
+    {project && <span className={styles.helpText}>{lang === 'ro' ? 'Scrie @ pentru a insera un material din proiect.' : 'Type @ to insert a project asset.'}</span>}
+    <div className={styles.assistRow}>
+      <button type="button" className={styles.assistButton} onClick={handleAssist} disabled={!prompt.trim() || assisting}><Sparkles size={15} /> {assisting ? (lang === 'ro' ? 'Se pregătește…' : 'Creating…') : (lang === 'ro' ? 'Îmbunătățește cu AI' : 'Improve with AI')}</button>
+      <button type="button" className={styles.assistButton} onClick={handleStoryboard} disabled={!prompt.trim() || storyboarding}><Monitor size={15} /> {storyboarding ? 'Se pregătește storyboard-ul…' : 'Propune storyboard'}</button>
+    </div>
+    {assistError && <p role="alert" className={styles.assistError}>{assistError}</p>}
+    {suggestion && <div className={styles.suggestion}><strong>{lang === 'ro' ? 'Propunere AI' : 'AI suggestion'}</strong><textarea aria-label={lang === 'ro' ? 'Propunere AI' : 'AI suggestion'} value={suggestion} onChange={e => setSuggestion(e.target.value)} rows={6} className={styles.textareaSm} /><div><button type="button" className={styles.assistButton} onClick={() => { setPrompt(suggestion); setSuggestion(''); }}>{lang === 'ro' ? 'Folosește propunerea' : 'Use suggestion'}</button> <button type="button" className={styles.btnGhostSm} onClick={() => setSuggestion('')}>{lang === 'ro' ? 'Renunță' : 'Dismiss'}</button></div></div>}
+    {storyboard.length > 0 && <div className={styles.suggestion}><strong>Storyboard propus</strong><span className={styles.helpText}>Editează scenele înainte să le adaugi în brief. Durată totală: {storyboard.reduce((sum,s)=>sum+(Number(s.duration)||0),0)} / {duration} sec.</span>{storyboard.map((scene,index)=><div className={styles.storyScene} key={index}><input className={styles.input} aria-label={`Titlu scenă ${index+1}`} value={scene.title} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,title:e.target.value}:item))}/><input className={styles.inputSm} aria-label={`Durată scenă ${index+1}`} type="number" min="0.1" step="0.1" value={scene.duration} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,duration:e.target.value}:item))}/><textarea className={styles.textareaSm} aria-label={`Descriere scenă ${index+1}`} rows={2} value={scene.description} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,description:e.target.value}:item))}/></div>)}<div><button type="button" className={styles.assistButton} onClick={()=>{setPrompt(`${prompt}\n\nStoryboard:\n${storyboard.map((s,i)=>`${i+1}. ${s.title} (${s.duration}s): ${s.description}`).join('\n')}`);setStoryboard([]);}}>Adaugă în brief</button> <button type="button" className={styles.btnGhostSm} onClick={()=>setStoryboard([])}>Renunță</button></div></div>}
+  </>;
+
+  const openedLabel = currentVersion && <p className={styles.openedVersion}>Versiunea deschisă: <b>v{numberOf(currentVersion)} · {versionKind(currentVersion)}</b></p>;
+  const working = mode === 'generating' && <p className={styles.emptyPanel}>Se creează versiunea nouă. Urmărește progresul în previzualizare.</p>;
+  const panels = {
+    brief: briefPanel,
+    media: assetsPanel,
+    adjust: versionReady ? <>
+      {openedLabel}
+      <MentionTextarea value={adjustment} onChange={setAdjustment} assets={project?.assets} listLabel="Materiale pentru ajustare" className={styles.textareaSm} aria-label="Ce dorești să modifici?" placeholder="Ce dorești să modifici? Scrie @ pentru un material." rows={6} />
+      <p className={styles.helpText}>AI modifică versiunea deschisă și salvează rezultatul ca versiune nouă, cu brief-ul actualizat.</p>
+      <button type="button" className={styles.btnGenerate} disabled={!adjustment.trim() || isBusy} onClick={handleAdjust}><Wand2 size={16} /> Aplică ajustarea</button>
+      <div className={styles.surprise}>
+        <button type="button" onClick={handleSurprise} disabled={isBusy}><Dices size={17} /> Surprinde-mă</button>
+        <p>AI deduce scopul videoclipului și propune o abordare diferită, eventual cu materiale noi de pe Pexels. Versiunea deschisă rămâne neschimbată.</p>
+      </div>
+      {currentVersion.instruction && <div className={styles.changes}><strong>Ce s-a schimbat în această versiune</strong><p>{currentVersion.instruction}</p></div>}
+    </> : working || <p className={styles.emptyPanel}>Deschide o versiune gata din „Versiuni” pentru a o ajusta cu AI.</p>,
+    narration: <>
+      <NarrationSettings form={form} onChange={change} />
+      {narrationOpened && versionReady
+        ? <>{openedLabel}<ScriptSummary key={`script-${currentVersion.id}`} videoId={currentVersion.videoId} onEdit={() => setEditor({ narration: true })} /><NarrationEditor key={currentVersion.id} projectId={project.id} version={currentVersion} assets={project.assets} onApplied={handleNewVersion} /></>
+        : project && (working || <p className={styles.emptyPanel}>Deschide o versiune gata din „Versiuni” pentru a-i edita narațiunea și subtitrările.</p>)}
+    </>,
+    versions: <VersionList versions={versions} currentVideoId={videoId}
+      onOpen={openVersion}
+      onAdjust={version => { openVersion(version); openTab('adjust'); }}
+      onCompare={() => setComparing(true)} onDelete={handleDeleteVersion} />,
   };
-
-  const handleRegenerate = () => { setVideoId(null); handleGenerate(); };
-
-  /* ---- Video controls ---- */
-  const handleVideoPlayPause = useCallback(() => {
-    const video = previewRef.current;
-    if (!video) return;
-    if (video.paused) { video.play(); setVideoPlaying(true); }
-    else { video.pause(); setVideoPlaying(false); }
-  }, []);
-
-  const handleVideoRestart = useCallback(() => {
-    const video = previewRef.current;
-    if (!video) return;
-    video.currentTime = 0; setVideoCurrentTime(0);
-    video.play(); setVideoPlaying(true);
-  }, []);
-
-  const handleVideoTimeUpdate = useCallback(() => {
-    const video = previewRef.current;
-    if (!video) return;
-    setVideoCurrentTime(video.currentTime);
-  }, []);
-
-  const handleVideoLoadedMetadata = useCallback(() => {
-    const video = previewRef.current;
-    if (!video) return;
-    setVideoDuration(video.duration);
-  }, []);
-
-  useEffect(() => {
-    const video = previewRef.current;
-    if (!video) return;
-    setVideoPlaying(!video.paused);
-    setVideoCurrentTime(video.currentTime || 0);
-    setVideoDuration(video.duration || 0);
-  }, [mode, videoId]);
-
-  useEffect(() => {
-    if (!videoId || !['preview','preview_composition'].includes(mode)) { setScenes([]); return; }
-    const controller = new AbortController();
-    fetch(`/api/video/${videoId}/composition`,{signal:controller.signal}).then(res=>res.ok ? res.text() : '').then(html=>{
-      if (!html) return;
-      const doc = new DOMParser().parseFromString(html,'text/html');
-      const found = [...doc.querySelectorAll('#root > .clip')].map((el,index)=>({id:el.id || `scene-${index}`,start:Number(el.getAttribute('data-start')),duration:Number(el.getAttribute('data-duration')),title:el.querySelector('h1,h2,h3')?.textContent?.trim().slice(0,60) || `Scena ${index+1}`})).filter(scene=>Number.isFinite(scene.start) && Number.isFinite(scene.duration));
-      setScenes(found);
-    }).catch(err=>{if (err.name !== 'AbortError') setScenes([]);});
-    return ()=>controller.abort();
-  },[videoId,mode]);
-
-  const seekScene = (time) => {
-    if (mode === 'preview' && previewRef.current) previewRef.current.currentTime = time;
-    else if (typeof playerRef.current?.seek === 'function') playerRef.current.seek(time);
-  };
-
-  useEffect(() => {
-    if (!showSafeArea || mode !== 'preview_composition') { setSafeWarning(false); return; }
-    const check = () => {
-      try {
-        const doc = playerRef.current?.iframeElement?.contentDocument;
-        const root = doc?.querySelector('[data-composition-id]');
-        if (!root) { setSafeWarning(false); return; }
-        const bounds = root.getBoundingClientRect();
-        if (!bounds.width || !bounds.height) { setSafeWarning(false); return; }
-        const left = bounds.left + bounds.width * .1, right = bounds.right - bounds.width * .1;
-        const top = bounds.top + bounds.height * .1, bottom = bounds.bottom - bounds.height * .1;
-        const risky = [...root.querySelectorAll('h1,h2,h3,h4,p,span')].some(el => {
-          if (!el.textContent.trim()) return false;
-          for (let node = el; node && node !== root; node = node.parentElement) {
-            const style = doc.defaultView.getComputedStyle(node);
-            if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
-          }
-          const rect = el.getBoundingClientRect();
-          return rect.width > 0 && rect.height > 0 && (rect.left < left || rect.right > right || rect.top < top || rect.bottom > bottom);
-        });
-        setSafeWarning(risky);
-      } catch { setSafeWarning(false); }
-    };
-    check(); const timer = setInterval(check, 1000); return () => clearInterval(timer);
-  }, [showSafeArea, mode, videoId]);
-
-  /* ---- HyperFrames player events ---- */
-  useEffect(() => {
-    const player = playerRef.current;
-    if (!player) return;
-    const onReady = (e) => { setPlayerReady(true); setPlayerDuration(e.detail?.duration || 0); };
-    const onError = () => { setError(t('preview.error_player')); };
-    player.addEventListener('ready', onReady);
-    player.addEventListener('error', onError);
-    setPlayerReady(false); setPlayerDuration(0);
-    return () => { player.removeEventListener('ready', onReady); player.removeEventListener('error', onError); };
-  }, [mode, videoId]);
-
-  /* ---- Derived state ---- */
-  const isGenerating = mode === 'generating' || mode === 'rendering';
-  const showBottomBar = mode === 'preview' || mode === 'preview_composition';
-
-  /* ---- Timeline steps ---- */
-  const timelineSteps = [
-    { step: 'initializing', key: 'progress.preparing' },
-    { step: 'generating_composition', key: 'progress.content' },
-    { step: 'writing_composition', key: 'progress.saving' },
-    { step: 'validating', key: 'progress.validating' },
-    { step: 'rendering_video', key: 'progress.video' },
-    { step: 'finalizing', key: 'progress.finalizing' },
-  ];
+  const tabCount = { media: project?.assets.length, versions: versions.length };
 
   return (
-    <div className={styles.app}>
-      {/* ══════ HEADER ══════ */}
-      <header className={styles.header}>
-        {!project && <img src="/assets/logo-inv.png" className={styles.logo} alt="Cognitum" />}
-        <div className={styles.headerTitleGroup}>
-          {project ? <span className={styles.eyebrow}>EDITOR / HYPERFRAMES</span> : <><h1 className={styles.title}>{t('header.title')}</h1><span className={styles.subtitle}>{t('header.subtitle')}</span></>}
+    <div className={styles.root}>
+      {!project && <header className={styles.header}><h1>{t('header.title')}</h1><span>{t('header.subtitle')}</span></header>}
+      <div className={styles.projectBar}>
+        {projectTitle}
+        <button type="button" className={styles.settingsChip} onClick={() => setSettingsOpen(true)}>
+          <Settings size={15} /><span>{t('sections.settings')}</span>
+          <small>{duration || 10}s · {width}×{height}</small>
+        </button>
+        {projectActions}
+      </div>
+      <div className={styles.workspace}>
+        <div className={styles.toolPanel}>
+          <div className={styles.tabList} role="tablist" aria-label="Zone de lucru" onKeyDown={onTabKey}>
+            {tabs.map(([name, Icon]) => <button type="button" role="tab" key={name} id={`tab-${name}`} aria-controls={`panel-${name}`} aria-selected={tab === name} tabIndex={tab === name ? 0 : -1} onClick={() => openTab(name)}>
+              <Icon size={17} /><span>{t(`tabs.${name}`)}</span>{tabCount[name] > 0 && <em>{tabCount[name]}</em>}
+            </button>)}
+          </div>
+          {/* Panels stay mounted so unsaved edits survive switching tabs. */}
+          {tabs.map(([name]) => <div className={styles.tabPanel} key={name} id={`panel-${name}`} role="tabpanel" aria-labelledby={`tab-${name}`} hidden={tab !== name}>{panels[name]}</div>)}
+          {(tab === 'brief' || tab === 'narration') && <div className={styles.tabFooter}>
+            <button type="button" onClick={handleGenerate} disabled={isBusy || !prompt.trim()} className={styles.btnGenerate}>
+              {isBusy ? <><Loader size={18} className={styles.btnSpin} /> {t('form.generating')}</> : <><Sparkles size={18} /> {videoId ? t('actions.generate_new') : t('form.generate')}</>}
+            </button>
+          </div>}
         </div>
-        <div className={styles.headerActions}>
-          <button onClick={toggleLang} className={styles.iconBtn} title={lang === 'ro' ? 'English' : 'Română'}>
-            <Languages size={18} />
-            <span style={{ fontSize: 11, fontWeight: 600 }}>{t('header.lang_toggle')}</span>
-          </button>
-          <button
-            onClick={() => setDebugOpen(!debugOpen)}
-            className={`${styles.iconBtn} ${debugOpen ? styles.iconBtnActive : ''}`}
-            title={debugOpen ? t('header.debug_hide') : t('header.debug_show')}
-          >
-            <Bug size={18} />
-          </button>
-          {isDebug && <span className={styles.debugBadge}>DEBUG</span>}
-        </div>
-      </header>
 
-      <main className={styles.main}>
-        {/* ══════ DEBUG QUICK-LOAD ══════ */}
-        {isDebug && (
-          <div className={styles.debugQuickPanel}>
-            <span>{t('debug.title')}</span>
-            <button onClick={() => {
-              setPrompt(t('lumi.prompt')); setDuration(10);
-              setUseAudio(true); setAudioPrompt(t('lumi.narration'));
-              setUseWebsite(true); setUrl('https://lumi.bot');
-            }} className={styles.btnOutlineSm}>
-              {t('debug.load_defaults')}
+        <PreviewStage videoId={videoId} mode={mode} status={status} error={error} formSize={{ width, height }} settingsRevision={settingsRevision}
+          startingRender={startingRender} onRender={handleRender} onEditScene={sceneId => setEditor({ sceneId })} onError={setError} />
+      </div>
+
+      {debugOpen && (
+        <aside className={styles.debugPanel} aria-label={t('debug.panel_title')}>
+          <div className={styles.debugPanelHeader}>
+            <span className={styles.debugPanelTitle}>{t('debug.panel_title')}</span>
+            <button type="button" onClick={onDebugClose} className={styles.btnGhostSm} aria-label={t('debug.close')}>
+              <X size={16} />
             </button>
           </div>
-        )}
-
-        {/* ══════ DEBUG INFO PANEL ══════ */}
-        {debugOpen && (
-          <div className={styles.debugPanel}>
-            <div className={styles.debugPanelHeader}>
-              <span className={styles.debugPanelTitle}>{t('debug.panel_title')}</span>
-              <button onClick={() => setDebugOpen(false)} className={styles.btnGhostSm} aria-label={t('debug.close')}>
-                <X size={16} />
-              </button>
-            </div>
-            <div className={styles.debugPanelBody}>
-              {videoId ? (
-                <>
-                  <div className={styles.debugRow}><span>{t('debug.video_id')}</span><code>{videoId}</code></div>
-                  <div className={styles.debugRow}><span>{t('debug.mode')}</span><code>{mode}</code></div>
-                  {status && (
-                    <div className={styles.debugSection}>
-                      <div className={styles.debugSectionTitle}>{t('debug.status')}</div>
-                      <pre className={styles.debugPre}>{JSON.stringify(status, null, 2)}</pre>
-                    </div>
-                  )}
-                  {debugHtml && (
-                    <div className={styles.debugSection}>
-                      <div className={styles.debugSectionTitle}>{t('debug.composition_html')}</div>
-                      <button onClick={() => setShowDetails(prev => !prev)} className={styles.btnGhostSm}>
-                        {showDetails ? t('debug.hide_html') : t('debug.show_html')} ({Math.round(debugHtml.length / 1024)} KB)
-                      </button>
-                      {showDetails && <pre className={styles.debugCode}>{debugHtml}</pre>}
-                    </div>
-                  )}
-                </>
-              ) : (
-                <p className={styles.debugEmpty}>{t('debug.empty')}</p>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ══════ TWO-COLUMN LAYOUT ══════ */}
-        <div className={styles.layout}>
-          {/* ═══ LEFT: FORM ═══ */}
-          <div className={styles.formPanel}>
-            {/* ── Prompt (always visible) ── */}
-            <div className={styles.studioHeading}>
-              <div><span className={styles.eyebrow}>CREATIVE STUDIO / 01</span><h2>{lang === 'ro' ? 'Ce vrei să creezi?' : 'What will you create?'}</h2><p>{lang === 'ro' ? 'Pornește de la o idee. Construiește un brief cu ajutorul AI.' : 'Start with an idea. Build a creative brief with AI.'}</p></div>
-              <Sparkles size={21} />
-            </div>
-            <textarea
-              ref={promptRef}
-              value={prompt}
-              onChange={handlePromptChange}
-              placeholder={t('form.prompt_placeholder')}
-              rows={5}
-              className={styles.promptTextarea}
-            />
-            {project && <span className={styles.saveState}>{saveState}</span>}
-            {mentionQuery !== null && <div className={styles.mentionList} role="listbox" aria-label="Materiale proiect">{project.assets.filter(a => a.name.toLowerCase().includes(mentionQuery)).map(asset => <button type="button" role="option" aria-selected="false" key={asset.id} onMouseDown={event => event.preventDefault()} onClick={() => insertMention(asset)}><span>{asset.kind}</span> {asset.name}</button>)}{!project.assets.some(a => a.name.toLowerCase().includes(mentionQuery)) && <span>Nu există materiale potrivite.</span>}</div>}
-            <div className={styles.briefGrid}>
-              <input aria-label={lang === 'ro' ? 'Public țintă' : 'Target audience'} value={audience} onChange={e => setAudience(e.target.value)} placeholder={lang === 'ro' ? 'Public țintă' : 'Target audience'} className={styles.input} />
-              <input aria-label={lang === 'ro' ? 'Stil vizual' : 'Visual style'} value={creativeStyle} onChange={e => setCreativeStyle(e.target.value)} placeholder={lang === 'ro' ? 'Stil vizual' : 'Visual style'} className={styles.input} />
-              <input aria-label={lang === 'ro' ? 'Obiectiv' : 'Goal'} value={creativeGoal} onChange={e => setCreativeGoal(e.target.value)} placeholder={lang === 'ro' ? 'Obiectiv / mesaj' : 'Goal / message'} className={styles.input} />
-            </div>
-            <button type="button" className={styles.assistButton} onClick={handleAssist} disabled={!prompt.trim() || assisting}><Sparkles size={15} /> {assisting ? (lang === 'ro' ? 'Se pregătește…' : 'Creating…') : (lang === 'ro' ? 'Îmbunătățește promptul cu AI' : 'Improve prompt with AI')}</button>
-            <button type="button" className={styles.assistButton} onClick={handleStoryboard} disabled={!prompt.trim() || storyboarding}><Monitor size={15} /> {storyboarding ? 'Se pregătește storyboard-ul…' : 'Propune un storyboard'}</button>
-            {assistError && <p role="alert" className={styles.assistError}>{assistError}</p>}
-            {suggestion && <div className={styles.suggestion}><strong>{lang === 'ro' ? 'Propunere AI' : 'AI suggestion'}</strong><textarea aria-label={lang === 'ro' ? 'Propunere AI' : 'AI suggestion'} value={suggestion} onChange={e => setSuggestion(e.target.value)} rows={6} className={styles.textareaSm} /><div><button type="button" className={styles.assistButton} onClick={() => { setPrompt(suggestion); setSuggestion(''); }}>{lang === 'ro' ? 'Folosește propunerea' : 'Use suggestion'}</button> <button type="button" className={styles.btnGhostSm} onClick={() => setSuggestion('')}>{lang === 'ro' ? 'Renunță' : 'Dismiss'}</button></div></div>}
-            {storyboard.length > 0 && <div className={styles.suggestion}><strong>Storyboard propus</strong><span className={styles.helpText}>Editează scenele înainte să le adaugi în brief. Durată totală: {storyboard.reduce((sum,s)=>sum+(Number(s.duration)||0),0)} / {duration} sec.</span>{storyboard.map((scene,index)=><div className={styles.storyScene} key={index}><input className={styles.input} aria-label={`Titlu scenă ${index+1}`} value={scene.title} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,title:e.target.value}:item))}/><input className={styles.inputSm} aria-label={`Durată scenă ${index+1}`} type="number" min="0.1" step="0.1" value={scene.duration} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,duration:e.target.value}:item))}/><textarea className={styles.textareaSm} aria-label={`Descriere scenă ${index+1}`} rows={2} value={scene.description} onChange={e=>setStoryboard(storyboard.map((item,i)=>i===index?{...item,description:e.target.value}:item))}/></div>)}<div><button type="button" className={styles.assistButton} onClick={()=>{setPrompt(`${prompt}\n\nStoryboard:\n${storyboard.map((s,i)=>`${i+1}. ${s.title} (${s.duration}s): ${s.description}`).join('\n')}`);setStoryboard([]);}}>Adaugă în brief</button> <button type="button" className={styles.btnGhostSm} onClick={()=>setStoryboard([])}>Renunță</button></div></div>}
-
-
-            {/* ── SINGLE collapsible SETTINGS section ── */}
-            <button
-              onClick={() => setSettingsOpen(!settingsOpen)}
-              className={`${styles.settingsToggle} ${settingsOpen ? styles.settingsToggleOpen : ''}`}
-              aria-expanded={settingsOpen}
-            >
-              <Settings size={16} />
-              <span>{t('sections.settings')}</span>
-              <ChevronDown size={16} className={`${styles.chevron} ${settingsOpen ? styles.chevronOpen : ''}`} />
-            </button>
-
-            {settingsOpen && (
-              <div className={styles.settingsBody}>
-                {/* Duration + Resolution */}
-                <div className={styles.fieldRow}>
-                  <div className={styles.fieldSm}>
-                    <label className={styles.fieldLabel}>{t('form.duration_label')}</label>
-                    <input type="text" inputMode="numeric" value={duration}
-                      onChange={e => { const v = e.target.value; if (v === '' || /^\d+$/.test(v)) { const n = parseInt(v, 10); if (n >= 1 && n <= 120) setDuration(n); else if (v === '') setDuration(''); } }}
-                      onBlur={e => { const n = parseInt(e.target.value, 10); if (isNaN(n) || n < 1) setDuration(10); else if (n > 120) setDuration(120); else setDuration(n); }}
-                      className={styles.inputSm}
-                    />
-                  </div>
-                  <div className={styles.fieldGrow}>
-                    <label className={styles.fieldLabel}>{t('form.resolution_label')}</label>
-                    <select value={`${width}x${height}`}
-                      onChange={e => { const [w, h] = e.target.value.split('x').map(Number); setWidth(w); setHeight(h); }}
-                      className={styles.select}
-                    >
-                      {RESOLUTIONS.map(r => <option key={r.value} value={r.value}>{r.label}</option>)}
-                    </select>
-                  </div>
-                </div>
-
-                <div className={styles.divider} />
-
-                <div className={styles.fieldRow}><div className={styles.fieldSm}><label className={styles.fieldLabel} htmlFor="brand-color">Culoare proiect</label><input id="brand-color" type="color" value={brandColor} onChange={e=>setBrandColor(e.target.value)} /></div><div className={styles.fieldGrow}><label className={styles.fieldLabel} htmlFor="brand-font">Font proiect</label><select id="brand-font" value={brandFont} onChange={e=>setBrandFont(e.target.value)} className={styles.select}>{['Arial','Georgia','Verdana','Tahoma','Trebuchet MS'].map(font=><option key={font}>{font}</option>)}</select></div></div>
-
-                <div className={styles.divider} />
-
-                {/* Audio */}
-                <label className={styles.checkRow}>
-                  <input type="checkbox" checked={useAudio} onChange={e => setUseAudio(e.target.checked)} className={styles.checkbox} />
-                  <Volume2 size={16} className={styles.checkIcon} />
-                  <span>{t('form.audio_narration')}</span>
-                </label>
-                {useAudio && (
-                  <div className={styles.conditionalFields}>
-                    <textarea value={audioPrompt} onChange={e => setAudioPrompt(e.target.value)}
-                      placeholder={t('form.audio_placeholder')} rows={2}
-                      className={styles.textareaSm}
-                    />
-                    <label className={styles.fieldLabel}>{t('form.voice_label')}</label>
-                    <select value={voiceName} onChange={e => setVoiceName(e.target.value)} className={styles.select}>
-                      {GEMINI_VOICES.map(v => <option key={v.name} value={v.name}>{v.label}</option>)}
-                    </select>
+          <div className={styles.debugPanelBody}>
+            {videoId ? (
+              <>
+                <div className={styles.debugRow}><span>{t('debug.video_id')}</span><code>{videoId}</code></div>
+                <div className={styles.debugRow}><span>{t('debug.mode')}</span><code>{mode}</code></div>
+                {status && (
+                  <div className={styles.debugSection}>
+                    <div className={styles.debugSectionTitle}>{t('debug.status')}</div>
+                    <pre className={styles.debugPre}>{JSON.stringify(status, null, 2)}</pre>
                   </div>
                 )}
-
-                <div className={styles.divider} />
-
-                {/* Website */}
-                <label className={styles.checkRow}>
-                  <input type="checkbox" checked={useWebsite} onChange={e => setUseWebsite(e.target.checked)} className={styles.checkbox} />
-                  <Globe size={16} className={styles.checkIcon} />
-                  <span>{t('form.website_extract')}</span>
-                </label>
-                {useWebsite && (
-                  <div className={styles.conditionalFields}>
-                    <label className={styles.fieldLabel}>{t('form.website_url_label')}</label>
-                    <input type="text" value={url} onChange={e => setUrl(e.target.value)}
-                      placeholder={t('form.website_url_placeholder')}
-                      className={styles.input}
-                    />
+                {debugHtml && (
+                  <div className={styles.debugSection}>
+                    <div className={styles.debugSectionTitle}>{t('debug.composition_html')}</div>
+                    <button type="button" onClick={() => setShowDetails(prev => !prev)} className={styles.btnGhostSm}>
+                      {showDetails ? t('debug.hide_html') : t('debug.show_html')} ({Math.round(debugHtml.length / 1024)} KB)
+                    </button>
+                    {showDetails && <pre className={styles.debugCode}>{debugHtml}</pre>}
                   </div>
                 )}
-
-                {/* Subtitles */}
-                <div className={styles.checkRow}><Subtitles size={16} className={styles.checkIcon} /><span>Subtitrările se configurează în editorul versiunii, după generare.</span></div>
-
-                <div className={styles.divider} />
-
-                {/* Stock Video */}
-                <label className={styles.checkRow}>
-                  <input type="checkbox" checked={useStockVideo} onChange={e => setUseStockVideo(e.target.checked)} className={styles.checkbox} />
-                  <Monitor size={16} className={styles.checkIcon} />
-                  <span>{t('form.stock_video')}</span>
-                </label>
-                {useStockVideo && (
-                  <div className={styles.conditionalFields}>
-                    <label className={styles.fieldLabel}>{t('form.stock_provider_label')}</label>
-                    <select value={stockProvider} onChange={e => setStockProvider(e.target.value)} className={styles.select}>
-                      <option value="pexels">Pexels</option>
-                      <option value="pixabay">Pixabay</option>
-                      <option value="coverr">Coverr</option>
-                    </select>
-                    <label className={styles.fieldLabel}>{t('form.stock_api_key_label')}</label>
-                    <input type="password" value={stockApiKeys[stockProvider] || ''}
-                      onChange={e => setStockApiKeys(prev => ({ ...prev, [stockProvider]: e.target.value }))}
-                      placeholder={t('form.stock_api_key_placeholder')}
-                      className={styles.input}
-                    />
-                    {stockProvider === 'pixabay' && (
-                      <span className={styles.helpText}>{t('form.stock_pixabay_hint')}</span>
-                    )}
-                    {stockProvider === 'coverr' && (
-                      <span className={styles.helpText}>{t('form.stock_coverr_hint')}</span>
-                    )}
-                    {stockProvider === 'pexels' && (
-                      <span className={styles.helpText}>{t('form.stock_pexels_hint')}</span>
-                    )}
-                  </div>
-                )}
-
-                <div className={styles.divider} />
-
-                {/* Stock Video search (visible when stock video is enabled) */}
-                {useStockVideo && (
-                  <div className={styles.stockSearchSection}>
-                    <label className={styles.fieldLabel}>{t('form.stock_search_label')}</label>
-                    <div className={styles.stockSearchRow}>
-                      <input type="text" value={stockSearchQuery}
-                        onChange={e => setStockSearchQuery(e.target.value)}
-                        placeholder={t('form.stock_search_placeholder')}
-                        className={styles.input}
-                        onKeyDown={e => { if (e.key === 'Enter') handleStockSearch(); }}
-                      />
-                      <button onClick={handleStockSearch} disabled={stockSearching || !stockSearchQuery.trim()}
-                        className={styles.btnOutlineSm}>
-                        {stockSearching ? t('form.searching') : t('form.search')}
-                      </button>
-                    </div>
-                    {stockSearchResults.length > 0 && (
-                      <div className={styles.stockResultsBox}>
-                        {stockSearchResults.map((item, idx) => (
-                          <div key={idx}
-                            className={`${styles.stockResultItem} ${selectedStockUrl === item.url ? styles.stockResultSelected : ''}`}
-                            onClick={() => setSelectedStockUrl(item.url)}
-                          >
-                            {item.thumbnail && (
-                              <img src={item.thumbnail} alt="" className={styles.stockThumb} />
-                            )}
-                            <div className={styles.stockResultInfo}>
-                              <span className={styles.stockResultDuration}>{item.duration}s</span>
-                              <span className={styles.stockResultRes}>{item.width}×{item.height}</span>
-                              {item.user && <span className={styles.stockResultUser}>© {item.user}</span>}
-                            </div>
-                            <input type="radio" checked={selectedStockUrl === item.url}
-                              onChange={() => setSelectedStockUrl(item.url)}
-                              className={styles.stockRadio}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {stockSearchError && (
-                      <span className={styles.stockError}>{stockSearchError}</span>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Generate Button (when idle/generating — no bottom bar) */}
-            {!showBottomBar && (
-              <button onClick={handleGenerate} disabled={isGenerating || !prompt.trim()} className={styles.btnGenerate}>
-                {isGenerating ? <><Loader size={18} className={styles.btnSpin} /> {t('form.generating')}</> : <><Sparkles size={18} /> {t('form.generate')}</>}
-              </button>
+              </>
+            ) : (
+              <p className={styles.debugEmpty}>{t('debug.empty')}</p>
             )}
           </div>
-
-          {/* ═══ RIGHT: OUTPUT ═══ */}
-          <div className={styles.outputPanel}>
-            {project && <div className={styles.versionPanel}><div className={styles.versionHeader}><strong>Versiuni proiect</strong><span>{project.versions.length}</span></div>{project.versions.length === 0 ? <p>Prima compoziție va apărea aici.</p> : project.versions.map(version => <div className={styles.versionRow} key={version.id}><button type="button" onClick={async () => { try { const response = await fetch(`/api/video/${version.videoId}/status`); const data = await response.json(); if (!response.ok) throw new Error(data.error); setVideoId(version.videoId); setMode(data.status === 'ready' ? 'preview' : data.status === 'composition_ready' ? 'preview_composition' : 'generating'); setHistoryStatus(data); setParentVersion(version); } catch (err) { setError(err.message); } }} disabled={!version.videoId}><strong>{version.instruction ? 'Adjust' : 'Generare'}</strong><span>{version.instruction || version.prompt}</span></button><button type="button" disabled={!version.videoId} onClick={() => setParentVersion(version)}>Adjust</button></div>)}{parentVersion && <div className={styles.adjustPanel}><strong>Continuă de la versiunea selectată</strong><p>{parentVersion.instruction || parentVersion.prompt}</p><textarea ref={adjustRef} className={styles.textareaSm} value={adjustment} onChange={handleAdjustmentChange} placeholder="Ce dorești să modifici?" rows={3}/>{adjustMention && <div className={styles.mentionList} role="listbox" aria-label="Materiale pentru ajustare">{project.assets.filter(a => a.name.toLowerCase().includes(adjustMention.query)).map(asset => <button type="button" role="option" aria-selected="false" key={asset.id} onMouseDown={event => event.preventDefault()} onClick={() => insertAdjustMention(asset)}><span>{asset.kind}</span> {asset.name}</button>)}</div>}<button type="button" className={styles.assistButton} disabled={!adjustment.trim() || isGenerating} onClick={handleAdjust}>Aplică ajustarea</button><button type="button" className={styles.btnGhostSm} onClick={()=>setParentVersion(null)}>Renunță</button></div>}</div>}
-            {project && parentVersion && <NarrationEditor projectId={project.id} version={parentVersion} assets={project.assets} onApplied={result => { setVideoId(result.videoId); setMode(result.status === 'composition_ready' ? 'preview_composition' : 'generating'); setParentVersion(null); Promise.resolve(onProjectRefresh()).catch(err => setError(err.message)); }} />}
-            {project && <CompareVersions versions={project.versions} />}
-            {scenes.length > 0 && <div className={styles.scenePanel}><strong>Scene</strong><div>{scenes.map((scene,index)=><button key={`${scene.id}-${index}`} type="button" onClick={()=>seekScene(scene.start)}><span>{String(index+1).padStart(2,'0')}</span><b>{scene.title}</b><small>{fmtTime(scene.start)} · {scene.duration}s</small></button>)}</div></div>}
-            {/* ── History ── */}
-            {history.length > 0 && (
-              <div className={styles.historyPanel}>
-                <button className={styles.historyToggle} onClick={() => setHistoryExpanded(!historyExpanded)} aria-expanded={historyExpanded}>
-                  <Clock size={16} />
-                  <span className={styles.historyToggleTitle}>{t('history.title')}</span>
-                  <span className={styles.historyBadge}>{history.length}</span>
-                  <ChevronDown size={14} className={`${styles.chevron} ${historyExpanded ? styles.chevronOpen : ''}`} />
-                </button>
-                {historyExpanded && (
-                  <div className={styles.historyList}>
-                    {history.map(v => (
-                      <div key={v.id} onClick={() => loadHistoryVideo(v)}
-                        className={canInteract(v.status) ? styles.historyItem : styles.historyItemDisabled}
-                      >
-                        <StatusIcon status={v.status} />
-                        <span className={styles.historyItemText}>
-                          {v.prompt.length > 48 ? v.prompt.slice(0, 48) + '…' : v.prompt}
-                        </span>
-                        <button onClick={(e) => handleDeleteHistory(e, v.id)}
-                          className={styles.historyDelete} title={t('history.delete')}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* ── Generating ── */}
-            {mode === 'generating' && (
-              <div className={styles.statusCard}>
-                <Loader size={32} className={styles.spinnerIcon} />
-                <p className={styles.statusText}>
-                  {status?.progress?.step === 'fetching_website' ? t('progress.extracting')
-                    : status?.progress?.step === 'generating_composition' ? t('progress.generating_content')
-                    : status?.progress?.step === 'generating_audio' ? t('progress.generating_audio')
-                    : status?.progress?.message || t('progress.waiting')}
-                </p>
-                <div className={styles.progressDots}>
-                  {timelineSteps.slice(0, 4).map((s, i) => {
-                    const currentStep = status?.progress?.step ? (stepGroups[status.progress.step] ?? -1) : -1;
-                    return <div key={s.step}
-                      className={`${styles.dot} ${currentStep > i ? styles.dotDone : currentStep === i ? styles.dotActive : ''}`}
-                    />;
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* ── Composition Preview ── */}
-            {mode === 'preview_composition' && videoId && (
-              <div className={styles.previewCard}>
-                <div className={styles.previewHeader}>
-                  <Eye size={16} />
-                  <span className={styles.previewTitle}>{t('preview.composition_title')}</span>
-                  <span className={styles.previewRes}>{width}×{height}</span>
-                  <div className={styles.spacer} />
-                  <button type="button" onClick={()=>setShowSafeArea(!showSafeArea)} className={styles.btnGhostSm} aria-pressed={showSafeArea}>Zonă sigură</button>
-                  <button onClick={() => setPreviewExpanded(!previewExpanded)} className={styles.btnIconSm}>
-                    <Maximize2 size={14} />
-                  </button>
-                  <button onClick={() => window.open(`${API}/api/video/${videoId}/composition`, '_blank')} className={styles.btnIconSm} title={t('preview.open_new_tab')}>
-                    <ExternalLink size={14} />
-                  </button>
-                </div>
-                {historyStatus && (historyStatus.tts_text || historyStatus.tts_voice) && (
-                  <div className={styles.metaBar}>
-                    {historyStatus.tts_text && <span><b>{t('preview.narration')}:</b> {historyStatus.tts_text}</span>}
-                    {historyStatus.tts_voice && <span><b>{t('preview.voice')}:</b> {historyStatus.tts_voice}</span>}
-                  </div>
-                )}
-                <div className={previewExpanded ? styles.playerExpanded : styles.playerBox}>
-                  <div className={styles.safeStage}><hyperframes-player
-                    ref={playerRef}
-                    src={`${API}/api/video/${videoId}/composition`}
-                    controls
-                    className={styles.player}
-                    style={{ aspectRatio: previewExpanded ? undefined : `${width}/${height}` }}
-                  />{showSafeArea && <div className={styles.safeOverlay} aria-label="Ghid zonă sigură"/>}</div>
-                </div>
-                {showSafeArea && safeWarning && <p className={styles.safeWarning} role="status">Textul vizibil depășește ghidul de zonă sigură și poate fi acoperit sau decupat.</p>}
-              </div>
-            )}
-
-            {/* ── Rendering ── */}
-            {mode === 'rendering' && (
-              <div className={styles.statusCard}>
-                <Loader size={32} className={styles.spinnerIcon} style={{ color: 'var(--color-green-500)' }} />
-                <p className={styles.statusText}>{t('preview.rendering')}</p>
-                <div className={styles.progressBar}><div className={styles.progressFill} /></div>
-              </div>
-            )}
-
-            {/* ── MP4 Preview ── */}
-            {mode === 'preview' && videoId && (
-              <div className={styles.previewCard}>
-                <div className={styles.previewHeader}><span className={styles.previewTitle}>Previzualizare MP4</span><div className={styles.spacer}/><button type="button" onClick={()=>setShowSafeArea(!showSafeArea)} className={styles.btnGhostSm} aria-pressed={showSafeArea}>Zonă sigură</button></div>
-                {historyStatus && (historyStatus.tts_text || historyStatus.tts_voice) && (
-                  <div className={styles.metaBar}>
-                    {historyStatus.tts_text && <span><b>{t('preview.narration')}:</b> {historyStatus.tts_text}</span>}
-                    {historyStatus.tts_voice && <span><b>{t('preview.voice')}:</b> {historyStatus.tts_voice}</span>}
-                  </div>
-                )}
-                <div className={styles.safeStage}><video ref={previewRef} className={styles.video}
-                  style={{ aspectRatio: `${width}/${height}` }}
-                  onTimeUpdate={handleVideoTimeUpdate}
-                  onLoadedMetadata={handleVideoLoadedMetadata}
-                  onPlay={() => setVideoPlaying(true)}
-                  onPause={() => setVideoPlaying(false)}
-                >
-                  <source src={`${API}/api/video/${videoId}/download`} type="video/mp4" />
-                </video>{showSafeArea && <div className={styles.safeOverlay} aria-label="Ghid zonă sigură"/>}</div>
-                <div className={styles.videoControls}>
-                  <button onClick={handleVideoPlayPause} className={styles.videoCtrlBtn} aria-label={videoPlaying ? t('actions.pause') : t('actions.play')}>
-                    {videoPlaying ? <Pause size={18} /> : <Play size={18} />}
-                  </button>
-                  <button onClick={handleVideoRestart} className={styles.videoCtrlBtn} aria-label={t('actions.restart')}>
-                    <RotateCcw size={18} />
-                  </button>
-                  <span className={styles.videoTime}>{fmtTime(videoCurrentTime)} / {fmtTime(videoDuration || duration)}</span>
-                </div>
-              </div>
-            )}
-
-            {/* ── Error ── */}
-            {error && (
-              <div className={styles.errorBox}>
-                <AlertCircle size={16} />
-                <span>{error}</span>
-              </div>
-            )}
-          </div>
-        </div>
-      </main>
-
-      {/* ══════ FIXED BOTTOM BAR ══════ */}
-      {showBottomBar && (
-        <>
-          <div className={styles.bottomBar}>
-            <div className={styles.bottomBarInner}>
-              <button onClick={handleGenerate} disabled={isGenerating || !prompt.trim()} className={styles.btnGenerate} style={{ flex: 1 }}>
-                {isGenerating ? <><Loader size={18} className={styles.btnSpin} /> {t('form.generating')}</> : <><Sparkles size={18} /> {t('actions.generate_new')}</>}
-              </button>
-              {mode === 'preview' && (
-                <button onClick={handleDownload} className={styles.btnSuccess} style={{ flex: 1 }}>
-                  <Download size={18} /> {t('actions.download_mp4')}
-                </button>
-              )}
-              {mode === 'preview' && (
-                <button onClick={() => {
-                  navigator.clipboard.writeText(`${window.location.origin}/api/video/${videoId}/download`);
-                  setCopiedUrl(true); setTimeout(() => setCopiedUrl(false), 2000);
-                }} className={styles.btnOutline} style={{ flex: 1 }}>
-                  {copiedUrl ? <><Check size={18} /> {t('actions.copied')}</> : <><Copy size={18} /> {t('actions.copy_url')}</>}
-                </button>
-              )}
-              {mode === 'preview_composition' && (
-                <>
-                  <button onClick={handleRenderMP4} className={styles.btnSuccess} style={{ flex: 1 }}>
-                    <Download size={18} /> {t('actions.download_mp4')}
-                  </button>
-                  <button onClick={handleRegenerate} className={styles.btnOutline} style={{ flex: 1 }}>
-                    <RotateCcw size={18} /> {t('actions.regenerate')}
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-          <div className={styles.bottomBarSpacer} />
-        </>
+        </aside>
       )}
+      {settingsOpen && <VideoSettingsDialog form={form} onChange={change} versionLabel={base ? `setările versiunii v${numberOf(base)}` : ''} onClose={() => setSettingsOpen(false)} />}
+      {comparing && <Modal wide title="Compară versiuni" onClose={() => setComparing(false)}><CompareVersions versions={versions} embedded /></Modal>}
+      {editor && videoId && <SceneEditor videoId={videoId} initialSceneId={editor.sceneId} focusNarration={editor.narration} onClose={() => setEditor(null)} onSaved={handleNewVersion} />}
     </div>
   );
 }

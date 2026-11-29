@@ -1,0 +1,6 @@
+.panel { display:flex; flex-direction:column; gap:10px; padding:14px; border:1px solid #e6e6ef; border-radius:14px; background:#fff; }
+.panel h3 { margin:0; font-size:15px; }
+.check { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer; }
+.field { display:flex; flex-direction:column; gap:6px; color:#5f6478; font-size:12px; font-weight:600; }
+.field textarea, .field input, .field select { width:100%; padding:8px 10px; border:1px solid #e2e3eb; border-radius:8px; background:#fff; color:#1d2030; font:inherit; font-size:13px; font-weight:400; }
+.field textarea { resize:vertical; }

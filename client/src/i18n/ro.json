@@ -20,6 +20,13 @@
     "hide_html": "Ascunde",
     "empty": "Nicio generare activă. Pornește o generare pentru a vedea detaliile aici."
   },
+  "tabs": {
+    "brief": "Brief",
+    "media": "Materiale",
+    "adjust": "Ajustare AI",
+    "narration": "Narare",
+    "versions": "Versiuni"
+  },
   "sections": {
     "settings": "Setări"
   },
@@ -34,23 +41,7 @@
     "website_url_label": "URL site",
     "website_url_placeholder": "https://exemplu.ro",
     "subtitles": "Subtitrări",
-    "stock_video": "Folosește clipuri video stock pe subiect",
-    "stock_provider_label": "Provider clipuri stock",
-    "pexels_key_label": "Cheie API Pexels",
-    "pixabay_key_label": "Cheie API Pixabay",
-    "coverr_key_label": "Cheie API Coverr",
-    "api_key_placeholder": "Introdu cheia API",
-    "stock_api_key_label": "Cheie API",
-    "stock_api_key_placeholder": "Introdu cheia API...",
-    "stock_pixabay_hint": "Obține o cheie API gratuită pe pixabay.com/api/docs/",
-    "stock_coverr_hint": "Obține o cheie API gratuită pe api.coverr.co",
-    "stock_pexels_hint": "Obține o cheie API gratuită pe pexels.com/api/",
-    "stock_search_label": "Caută clipuri video",
-    "stock_search_placeholder": "cuvinte cheie...",
-    "stock_no_results": "Niciun rezultat găsit",
-    "search": "Caută",
-    "searching": "Se caută...",
-    "generate": "Generează video",
+    "generate": "Generează script",
     "generating": "Se generează..."
   },
   "error": {
@@ -74,6 +65,7 @@
     "waiting": "Se pregătește..."
   },
   "preview": {
+    "audio_missing": "Video fără narațiune audio:",
     "composition_title": "Previzualizare compoziție",
     "open_new_tab": "Deschide în tab nou",
     "narration": "Narare",
@@ -82,7 +74,10 @@
     "error_player": "Eroare la încărcarea playerului"
   },
   "actions": {
-    "generate_new": "Generează nou",
+    "render_mp4": "Randează MP4",
+    "render_again": "Randează din nou",
+    "render_again_hint": "Aplică setările curente (de ex. watermark) într-un MP4 nou",
+    "generate_new": "Generează script",
     "download_mp4": "Download MP4",
     "copy_url": "Copiază URL",
     "copied": "Copiat!",

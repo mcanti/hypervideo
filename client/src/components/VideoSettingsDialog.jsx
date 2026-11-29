@@ -1,0 +1,54 @@
+import { Globe } from 'lucide-react';
+import Modal from './Modal.jsx';
+import { useTranslation } from '../i18n/useTranslation.jsx';
+import { RESOLUTIONS } from '../constants.js';
+import styles from './VideoSettingsDialog.module.css';
+
+const FONTS = ['Arial', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS'];
+const DIRECTION = [['audience', 'Public țintă', 'ex. manageri HR din România'], ['creativeStyle', 'Stil vizual', 'ex. cald, cinematic, minimalist'], ['creativeGoal', 'Obiectiv / mesaj', 'ex. cereri de ofertă']];
+
+/** Settings of the opened version; changes apply to the next generation. */
+export default function VideoSettingsDialog({ form, onChange, versionLabel, onClose }) {
+  const { t } = useTranslation();
+  const set = key => value => onChange(key, value);
+  const resolution = `${form.width}x${form.height}`;
+
+  return (
+    <Modal title="Setări video" onClose={onClose} actions={<button type="button" className={styles.done} onClick={onClose}>Gata</button>}>
+      <div className={styles.body}>
+        <p className={styles.note}>{versionLabel ? `Pornesc de la ${versionLabel}. ` : ''}Modificările se aplică la următoarea generare; versiunile existente rămân neschimbate.</p>
+        <section className={styles.section} aria-label="Direcție creativă">
+          <strong>Direcție creativă</strong>
+          {DIRECTION.map(([key, label, placeholder]) => <label className={styles.field} key={key}><span>{label}</span>
+            <input type="text" maxLength={500} value={form[key]} placeholder={placeholder} onChange={event => set(key)(event.target.value)} />
+          </label>)}
+        </section>
+        <div className={styles.row}>
+          <label className={styles.field}><span>{t('form.duration_label')}</span>
+            <input type="text" inputMode="numeric" value={form.duration}
+              onChange={event => { const value = event.target.value; if (value === '' || /^\d+$/.test(value)) set('duration')(value === '' ? '' : Math.min(120, Math.max(1, parseInt(value, 10)))); }}
+              onBlur={event => { const number = parseInt(event.target.value, 10); set('duration')(Number.isNaN(number) ? 10 : Math.min(120, Math.max(1, number))); }} />
+          </label>
+          <label className={styles.field}><span>{t('form.resolution_label')}</span>
+            <select value={resolution} onChange={event => { const [width, height] = event.target.value.split('x').map(Number); set('width')(width); set('height')(height); }}>
+              {!RESOLUTIONS.some(item => item.value === resolution) && <option value={resolution}>{form.width}×{form.height}</option>}
+              {RESOLUTIONS.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </select>
+          </label>
+        </div>
+        <div className={styles.row}>
+          <label className={styles.field}><span>Culoare proiect</span><input type="color" value={form.brandColor} onChange={event => set('brandColor')(event.target.value)} /></label>
+          <label className={styles.field}><span>Font proiect</span><select value={form.brandFont} onChange={event => set('brandFont')(event.target.value)}>{FONTS.map(font => <option key={font}>{font}</option>)}</select></label>
+        </div>
+
+        <section className={styles.section}>
+          <label className={styles.check}><input type="checkbox" checked={form.useWebsite} onChange={event => set('useWebsite')(event.target.checked)} /><Globe size={16} /><span>{t('form.website_extract')}</span></label>
+          {form.useWebsite && <>
+            <label className={styles.field}><span>{t('form.website_url_label')}</span><input type="url" value={form.sourceUrl} placeholder={t('form.website_url_placeholder')} onChange={event => set('sourceUrl')(event.target.value)} /></label>
+            <small>La generare, imaginile de pe site (logo, capturi, fotografii) se salvează în „Materiale”.</small>
+          </>}
+        </section>
+      </div>
+    </Modal>
+  );
+}

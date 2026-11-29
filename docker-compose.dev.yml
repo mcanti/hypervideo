@@ -1,0 +1,78 @@
+# Local development: use `docker compose -f docker-compose.dev.yml up --build`.
+# client/ and server/ are mounted from the working tree, so Vite reloads the page
+# and `node --watch` restarts the API on every save. node_modules stay in
+# container volumes (built for Alpine); after changing dependencies run
+# `docker compose -f docker-compose.dev.yml up --build --renew-anon-volumes`.
+name: www2video-dev
+
+services:
+  api:
+    build:
+      context: .
+    working_dir: /app/server
+    command: ["node", "--watch", "src/bootstrap.js"]
+    environment:
+      NODE_ENV: development
+      PORT: "3017"
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      GCLOUD_PROJECT: ${GCLOUD_PROJECT:-}
+      TTS_SERVICE_ACCOUNT_PATH: /app/keys/service-account.json
+      CHROME_HEADLESS_SHELL_PATH: /usr/local/bin/chrome-headless-shell
+      HYPERFRAMES_BROWSER_PATH: /usr/local/bin/chrome-headless-shell
+      WHISPERX_URL: http://alignment:8080
+      DB_PATH: /app/server/data/www2video.db
+      PROJECTS_DIR: /app/server/data/projects
+      STUDIO_DIR: /app/server/data/studio
+      RENDERS_DIR: /app/server/renders
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+    ports:
+      - "127.0.0.1:${DEV_API_PORT:-3017}:3017"
+    volumes:
+      - ./server:/app/server
+      - /app/server/node_modules
+      - ./scripts:/app/scripts:ro
+      - dev-data:/app/server/data
+      - dev-renders:/app/server/renders
+      # The directory may be empty; narration credentials are optional.
+      - type: bind
+        source: ${DEV_KEYS_DIR:-./keys}
+        target: /app/keys
+        read_only: true
+        bind:
+          create_host_path: true
+    depends_on:
+      - alignment
+
+  frontend:
+    build:
+      context: .
+      target: builder
+    working_dir: /app/client
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0"]
+    environment:
+      VITE_API_PROXY: http://api:3017
+      CHOKIDAR_USEPOLLING: ${CHOKIDAR_USEPOLLING:-true}
+    ports:
+      - "127.0.0.1:${DEV_CLIENT_PORT:-5173}:5173"
+    volumes:
+      # Writable: Vite creates temporary files next to its config.
+      - ./client:/app/client
+      - /app/client/node_modules
+    depends_on:
+      - api
+
+  alignment:
+    build:
+      context: .
+      dockerfile: alignment/Dockerfile
+    # No hot reload for Python: `docker compose -f docker-compose.dev.yml restart alignment`.
+    volumes:
+      - ./alignment/server.py:/app/server.py:ro
+      - ./scripts/align-narration.py:/app/align_narration.py:ro
+      - dev-models:/models
+
+volumes:
+  dev-data:
+  dev-renders:
+  dev-models:

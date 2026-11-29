@@ -1,0 +1,6 @@
+# WhisperX is installed separately with --no-deps: only its forced-alignment
+# dependencies are required; transcription and diarization are not used.
+numpy==2.2.6
+pandas==2.2.3
+nltk==3.9.1
+transformers==4.49.0
