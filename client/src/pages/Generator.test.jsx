@@ -112,6 +112,22 @@ describe('Generator Component', () => {
       );
     });
   });
+
+  it('sends the 3D choice from the video settings', async () => {
+    mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ videoId: 'v', status: 'generating' }) });
+    const user = userEvent.setup();
+    const { container } = renderWithI18n(<Generator />);
+    await user.type(screen.getByPlaceholderText(/Descrie videoclipul/), 'Un glob 3D');
+    await user.click(container.querySelector('[class*="settingsChip"]'));
+    const select = screen.getByRole('combobox', { name: /Efecte 3D/ });
+    expect(select).toHaveValue('auto');
+    await user.selectOptions(select, 'on');
+    await user.click(screen.getByRole('button', { name: 'Gata' }));
+    await user.click(screen.getByText(/Generează script/));
+    await waitFor(() => expect(mockFetch.mock.calls.some(([url]) => url === '/api/video/generate')).toBe(true));
+    const [, options] = mockFetch.mock.calls.find(([url]) => url === '/api/video/generate');
+    expect(JSON.parse(options.body).options.threeD).toBe('on');
+  });
 });
 
 describe('Generator — render states', () => {

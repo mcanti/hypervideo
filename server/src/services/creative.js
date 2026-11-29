@@ -117,7 +117,8 @@ export async function useMaterials({ file, prompt, assets, required, onRetry }) 
   const missing = required.filter(asset => !html.includes(asset.path));
   if (!missing.length) return [];
   await onRetry?.();
-  const revised = await adjustComposition({ html, prompt, assets,
+  // Only places materials; 3D already in the composition is still described to the model.
+  const revised = await adjustComposition({ html, prompt, assets, threeMode: 'off',
     instruction: `Show every one of these materials, clearly visible, in the scene it suits best: ${missing.map(asset => `${asset.name} (${asset.path})`).join('; ')}. A video is a direct child of #root before its scene, with id, data-start, data-duration and data-track-index.` });
   await fs.writeFile(file, repairComposition(revised));
   return required.filter(asset => !revised.includes(asset.path));

@@ -53,6 +53,17 @@ describe('narration script', () => {
     expect(styleFor(script, script.segments[0])).toBe('Cald. Entuziast');
     expect(() => normalizeScript({ voice: 'Kore', segments: [{ text: ' ' }] })).toThrow(/text/);
   });
+  it('reads each line in its own voice, or else in the narration voice', async () => {
+    const mixed = normalizeScript({ voice: 'Kore', style: 'Cald.', segments: [{ id: 'x', text: 'Eu cu vocea mea', voice: 'Puck' }, { id: 'y', text: 'Eu cu vocea comună', voice: '' }] });
+    expect(mixed.segments.map(item => item.voice)).toEqual(['Puck', undefined]);
+    api.mockClear();
+    const workDir = path.join(dir, 'voices'); await fs.mkdir(workDir, { recursive: true });
+    const result = await applyNarration({ workDir, html, script: mixed });
+    const spoken = Object.fromEntries(api.mock.calls.map(([, options]) => { const body = JSON.parse(options.body); return [body.input[0].content[0].text, body.generation_config.speech_config[0].voice]; }));
+    expect(spoken).toEqual({ 'Eu cu vocea mea': 'Puck', 'Eu cu vocea comună': 'Kore' });
+    expect(result.script.segments.map(item => item.voice)).toEqual(['Puck', undefined]);
+    expect(() => normalizeScript({ voice: 'Kore', segments: [{ text: 'a', voice: '../x' }] })).toThrow(/replică/);
+  });
   it('places lines with their scenes without overlapping', () => {
     const placed = placeSegments(script.segments, [{ id: 'a', start: 0 }, { id: 'b', start: 2 }], [3, 1]);
     expect(placed.map(item => [item.segment.id, item.start, item.end])).toEqual([['x', 0.2, 3.2], ['y', 3.3, 4.3]]);

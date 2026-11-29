@@ -94,7 +94,7 @@ export async function exportProject(projectId) {
         // With a script the voice can be generated again; a recording without one cannot.
         const scripted=await fs.access(path.join(video.composition_path,'narration-script.json')).then(()=>true,()=>false);
         const audio=`${root}/composition/audio`;
-        const generated=target=>scripted && (target===`${audio}/narration.wav` || target===`${audio}/segments`);
+        const generated=target=>target===`${root}/composition/.hyperframes` || (scripted && (target===`${audio}/narration.wav` || target===`${audio}/segments`));
         await filesIn(video.composition_path,`${root}/composition`,files,budget,generated);
         if (!files[`${root}/composition/index.html`]) throw problem(409,'A composition is missing.');
         entry.composition=true;

@@ -131,7 +131,7 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
 
       <div className={styles.details}>
         {error && <div className={styles.error} role="alert"><AlertCircle size={16} /><span>{error}</span></div>}
-        {hasPreview && warnings.map(warning => <div className={styles.warning} role="status" key={warning.type}><AlertCircle size={16} /><span><b>{t('preview.audio_missing')}</b> {warning.message}</span></div>)}
+        {hasPreview && warnings.map(warning => <div className={styles.warning} role="status" key={warning.type}><AlertCircle size={16} /><span><b>{t(warning.type === '3d' ? 'preview.three_problem' : 'preview.audio_missing')}</b> {warning.message}</span></div>)}
         {safeArea && safeWarning && <p className={styles.warning} role="status">Textul vizibil depășește ghidul de zonă sigură și poate fi acoperit sau decupat.</p>}
         {scenes.length > 0 && <div className={styles.scenes}>
           <div className={styles.scenesHeader}><strong>Scene</strong><button type="button" className={styles.button} onClick={() => onEditScene(scenes[0].id)}><Film size={14} /> Editează în timeline</button></div>

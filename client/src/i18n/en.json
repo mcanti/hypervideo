@@ -66,6 +66,7 @@
   },
   "preview": {
     "audio_missing": "Video has no narration audio:",
+    "three_problem": "The 3D scenes may be incomplete:",
     "composition_title": "Composition preview",
     "open_new_tab": "Open in new tab",
     "narration": "Narration",

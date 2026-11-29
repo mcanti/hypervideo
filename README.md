@@ -209,6 +209,12 @@ cd client && npm run test:watch
 - **Editable subtitles**: Word alignment and manual timing corrections, with SRT/WebVTT export
 - **Rate limiting**: Max 3 concurrent generations, queue depth 10, returns 429 when full
 
+## Scene 3D (Three.js)
+
+Setarea video **Efecte 3D** (Automat / Mereu / Niciodată) decide dacă o compoziție folosește Three.js. În modul automat, un apel Gemini mic stabilește dacă brief-ul sau ajustarea cer 3D și alege cel mult trei fișe din `server/src/skills/threejs/` (din [cloudai-x/threejs-skills](https://github.com/CloudAI-X/threejs-skills), MIT). Fișele intră în prompt împreună cu regulile din `server/src/services/three-skills.js`, necesare pentru randarea cadru cu cadru.
+
+Compozițiile 3D sunt verificate static și în browser (`hyperframes check`), cu o singură corectare automată; ce rămâne apare ca avertisment lângă previzualizare. Randarea folosește WebGL software (fără GPU), de aceea limita de timp crește cu durata și rezoluția, până la 60 de minute. Modelele 3D încărcate de utilizator (GLB) nu sunt încă acceptate.
+
 ## Known Limitations
 
 - No horizontal/vertical format detection for Reels vs landscape

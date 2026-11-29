@@ -4,7 +4,7 @@ import Modal from './Modal.jsx';
 import styles from './SceneEditor.module.css';
 import { MIN_DURATION, MAX_DURATION, clampDuration, layoutScenes, moveItem } from './sceneTimeline.js';
 import LineInspector from './LineInspector.jsx';
-import { anchorAt, fittedDurations, isFresh, openScript, placeLines, scriptPayload, scriptSignature, signature } from './narrationLines.js';
+import { anchorAt, fittedDurations, isFresh, openScript, placeLines, scriptPayload, scriptSignature, signature, voiceOf } from './narrationLines.js';
 
 const seconds = value => `${(Math.round(value * 10) / 10).toFixed(1)}s`;
 const textLabel = tag => /^h[1-6]$/.test(tag) ? 'Titlu' : tag === 'p' ? 'Paragraf' : 'Text';
@@ -144,7 +144,7 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
   const generateLine = async line => {
     if (isFresh(script, line)) return line.key;
     const spoken = signature(script, line);
-    const result = await request('/api/speech', { voice: script.voice, style: script.style, direction: line.direction, text: line.text, ...(line.take ? { take: line.take } : {}) });
+    const result = await request('/api/speech', { voice: voiceOf(script, line), style: script.style, direction: line.direction, text: line.text, ...(line.take ? { take: line.take } : {}) });
     editLine(line.id, { key: result.key, duration: result.duration, spoken });
     return result.key;
   };

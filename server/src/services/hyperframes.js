@@ -5,8 +5,20 @@ import { existsSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { normalizeCompositionDuration } from './composition-duration.js';
 import { prepareComposition } from './composition-prepare.js';
+import { findRoot, parseHtml } from './composition-html.js';
+import { usesThree } from './three-skills.js';
 
 const RENDERS_DIR = process.env.RENDERS_DIR || '/app/server/renders';
+
+/** 3D is drawn on the CPU, so its time limit grows with the length and frame size. */
+export function renderTimeout(html) {
+  if (!usesThree(html)) return 300_000;
+  const root = findRoot(parseHtml(html).elements);
+  const seconds = Number(root?.attrs['data-duration']) || 120;
+  const pixels = (Number(root?.attrs['data-width']) || 1280) * (Number(root?.attrs['data-height']) || 720);
+  const scale = Math.max(1, pixels / (1280 * 720));
+  return Math.min(3_600_000, Math.max(300_000, Math.ceil(seconds * scale * 30_000)));
+}
 
 export class HyperFramesEngine {
   /**
@@ -67,6 +79,28 @@ export class HyperFramesEngine {
   }
 
   /**
+   * Play the composition in a browser; returns the messages of its runtime errors.
+   * The CLI keeps its report in `.hyperframes/`, which project exports leave out.
+   */
+  async check() {
+    try {
+      // The command exits with an error when it finds one; the report is on stdout either way.
+      const output = await new Promise((resolve, reject) => {
+        execFile('npx', ['hyperframes', 'check', this.workDir, '--json', '--no-contrast', '--no-craft', '--no-cache', '--samples', '5'],
+          { timeout: 180000, maxBuffer: 10 * 1024 * 1024 },
+          (err, stdout) => String(stdout || '').includes('{') ? resolve(String(stdout)) : reject(err || new Error('No report.')));
+      });
+      const findings = JSON.parse(output.slice(output.indexOf('{'))).runtime?.findings || [];
+      const messages = findings.filter(finding => finding.severity === 'error')
+        .map(finding => String(finding.message).replace(/\s+/g, ' ').slice(0, 600));
+      return [...new Set(messages)].slice(0, 6);
+    } catch (e) {
+      console.warn('[check] the composition could not be checked:', e.message);
+      return [];
+    }
+  }
+
+  /**
    * Render the composition
    */
   async render({ quality = 'draft', fps = 30, variables = {} } = {}) {
@@ -97,7 +131,7 @@ export class HyperFramesEngine {
       await new Promise((resolve, reject) => {
         const proc = execFile('npx', args, {
           stdio: 'pipe',
-          timeout: 300000,
+          timeout: renderTimeout(normalized),
           maxBuffer: 10 * 1024 * 1024,
         }, (err, stdout, stderr) => {
           if (err) {

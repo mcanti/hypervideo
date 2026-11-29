@@ -1,5 +1,6 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { repairComposition } from './composition-repair.js';
+import { selectThreeSkills, threeGuide } from './three-skills.js';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
@@ -124,6 +125,12 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
     brandSection.push(`A brand logo image is available at "${BRAND_LOGO_REL_PATH}" (relative to this file). Include it as a visual element in the composition — typically in the corner of the last scene, a brand reveal scene, or as a subtle brand element throughout. Use: <img src="__BRAND_LOGO__" style="..." />`);
   }
 
+  // 3D only when the request needs it: the rules and reference notes are long.
+  const three = await selectThreeSkills({ brief: [prompt, options.creativeStyle].filter(Boolean).join('\n'), mode: options.threeD });
+  await options.onThree?.(three);
+  const threeRules = three.use3d ? await threeGuide(three.skills, { width, height }) : '';
+  if (three.use3d) brandSection.push('Build the 3D parts of this video with Three.js, following the 3D rules exactly.');
+
   const fullPrompt = brandSection.length > 0
     ? `${userPrompt}\n\n${brandSection.join('\n')}`
     : userPrompt;
@@ -134,6 +141,7 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
     try {
       const result = await model.generateContent([
         { text: systemPrompt },
+        ...(threeRules ? [{ text: threeRules }] : []),
         { text: fullPrompt },
       ]);
       let html = result.response.text();

@@ -66,6 +66,7 @@
   },
   "preview": {
     "audio_missing": "Video fără narațiune audio:",
+    "three_problem": "Scenele 3D pot apărea incomplet:",
     "composition_title": "Previzualizare compoziție",
     "open_new_tab": "Deschide în tab nou",
     "narration": "Narare",

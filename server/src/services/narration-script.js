@@ -17,12 +17,15 @@ const round = value => Math.round(value * 1000) / 1000;
 const line = (value, max) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
 
 export const styleFor = (script, segment) => [script.style, segment.direction].map(value => (value || '').trim().replace(/[.;]+$/, '')).filter(Boolean).join('. ');
-export const lineInput = (script, segment) => ({ voice: script.voice, style: styleFor(script, segment), text: segment.text, take: segment.take || 0 });
+// A line without its own voice is read by the narration's voice.
+export const lineInput = (script, segment) => ({ voice: segment.voice || script.voice, style: styleFor(script, segment), text: segment.text, take: segment.take || 0 });
 export const scriptText = script => script.segments.map(segment => segment.text).join('\n');
+
+const isVoice = value => typeof value === 'string' && /^[A-Za-z]{2,40}$/.test(value);
 
 export function normalizeScript(input) {
   if (!input || typeof input !== 'object' || !Array.isArray(input.segments) || input.segments.length > MAX_SEGMENTS) throw problem(400, 'Script de narare invalid.');
-  if (typeof input.voice !== 'string' || !/^[A-Za-z]{2,40}$/.test(input.voice)) throw problem(400, 'Voce invalidă.');
+  if (!isVoice(input.voice)) throw problem(400, 'Voce invalidă.');
   const ids = new Set();
   const segments = input.segments.map(item => {
     const id = typeof item?.id === 'string' && /^[\w-]{1,60}$/.test(item.id) && !ids.has(item.id) ? item.id : randomUUID();
@@ -32,7 +35,9 @@ export function normalizeScript(input) {
     if (!Number.isFinite(offset) || offset < -600 || offset > 600) throw problem(400, 'Moment de început invalid.');
     const sceneId = typeof item.sceneId === 'string' && /^[A-Za-z][\w-]{0,100}$/.test(item.sceneId) ? item.sceneId : null;
     const take = Number.isInteger(item.take) && item.take > 0 && item.take < 1000 ? item.take : 0;
-    return { id, sceneId, offset: round(offset), ...(Number.isFinite(start) && start > 0 ? { start: round(start) } : {}), text, direction: line(item.direction, 300), ...(take ? { take } : {}) };
+    const voice = item.voice || null;
+    if (voice && !isVoice(voice)) throw problem(400, 'Voce invalidă la o replică.');
+    return { id, sceneId, offset: round(offset), ...(Number.isFinite(start) && start > 0 ? { start: round(start) } : {}), text, direction: line(item.direction, 300), ...(voice ? { voice } : {}), ...(take ? { take } : {}) };
   });
   return { voice: input.voice, style: line(input.style, 600), segments };
 }

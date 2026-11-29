@@ -3,8 +3,11 @@ const GAP = 0.1, TAIL = 0.3, WORDS_PER_SECOND = 1.9;
 const round = value => Math.round(value * 1000) / 1000;
 const tidy = value => (value || '').replace(/\s+/g, ' ').trim();
 
+/** A line without its own voice is read by the narration's voice. */
+export const voiceOf = (script, line) => line.voice || script.voice;
+
 /** Everything that changes how a line sounds; a new value needs new audio. */
-export const signature = (script, line) => JSON.stringify([script.voice, tidy(script.style), tidy(line.direction), tidy(line.text), line.take || 0]);
+export const signature = (script, line) => JSON.stringify([voiceOf(script, line), tidy(script.style), tidy(line.direction), tidy(line.text), line.take || 0]);
 export const isFresh = (script, line) => !!line.key && line.spoken === signature(script, line);
 export const estimate = text => round(tidy(text).split(' ').filter(Boolean).length / WORDS_PER_SECOND + 0.3);
 
@@ -19,7 +22,7 @@ export function openScript(script) {
 /** What is saved: words, delivery and timing, without audio bookkeeping. */
 export const scriptPayload = script => ({
   voice: script.voice, style: script.style,
-  segments: script.segments.map(({ id, sceneId, offset, start, text, direction, take }) => ({ id, sceneId, offset, ...(sceneId && start ? { start } : {}), text, direction, ...(take ? { take } : {}) })),
+  segments: script.segments.map(({ id, sceneId, offset, start, text, direction, voice, take }) => ({ id, sceneId, offset, ...(sceneId && start ? { start } : {}), text, direction, ...(voice ? { voice } : {}), ...(take ? { take } : {}) })),
 });
 export const scriptSignature = script => script ? JSON.stringify(scriptPayload(script).segments.map(({ start, ...line }) => line).concat([script.voice, script.style])) : '';
 

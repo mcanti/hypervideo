@@ -14,6 +14,7 @@ import { GoogleGenerativeAI } from '@google/generative-ai';
 import { createPipelineVersion, getPipelineVersion, discardPipelineVersion, materializeVersionAssets, resolveMentions, reviseVersion, mediaPath } from '../services/version-pipeline.js';
 import { projectDir, studioRead, studioRoot } from '../services/studio-store.js';
 import { adjustComposition } from '../services/composition-adjust.js';
+import { verifyThree } from '../services/three-check.js';
 import { prepareComposition, withPreviewRuntime, previewPage } from '../services/composition-prepare.js';
 import { repairComposition } from '../services/composition-repair.js';
 import { stripWatermark } from '../services/watermark.js';
@@ -216,8 +217,10 @@ async function adjustInBackground(videoId, parent, parentVersion, version) {
     const assets = await materializeVersionAssets(version, workDir);
     const original = stripWatermark(await fs.readFile(path.join(workDir, 'index.html'), 'utf8'));
     await updateProgress(videoId, 'generating_composition', 'Se aplică ajustarea...', 15);
-    const revised = await adjustComposition({ html: original, prompt: resolveMentions(parentVersion.prompt, assets), instruction: resolveMentions(version.instruction, assets), assets });
+    const revised = await adjustComposition({ html: original, prompt: resolveMentions(parentVersion.prompt, assets), instruction: resolveMentions(version.instruction, assets), assets, threeMode: version.settings?.threeD });
     await fs.writeFile(path.join(workDir, 'index.html'), repairComposition(normalizeCompositionDuration(revised, undefined, readCompositionDuration(original))), 'utf8');
+    const engine = new HyperFramesEngine(workDir);
+    await checkThree(videoId, engine, resolveMentions(parentVersion.prompt, assets), assets, 25);
     await updateProgress(videoId, 'updating_brief', 'Se actualizează brief-ul versiunii...', 35);
     let brief;
     try { brief = await rewriteBrief({ brief: parentVersion.prompt, instruction: version.instruction, assets: version.assets }); }
@@ -232,7 +235,6 @@ async function adjustInBackground(videoId, parent, parentVersion, version) {
       try { await applyNarration({ workDir, html: await fs.readFile(path.join(workDir, 'index.html'), 'utf8'), script }); }
       catch (err) { console.warn('[adjust] narration could not be rebuilt:', err.message); }
     }
-    const engine = new HyperFramesEngine(workDir);
     const lint = await engine.lint();
     await updateDebug(videoId, { lint, parentVideoId:parent.id, parentVersionId:parentVersion.id });
     const db = await getDb();
@@ -309,6 +311,16 @@ async function surpriseInBackground(videoId, parent, parentVersion, version) {
   await reviseVersion(revised, { instruction: `Surprinde-mă: ${plan.concept}. ${plan.changes}${used.length ? ` Materiale noi folosite: ${names(used)}.` : ''}${unused.length ? ` Descărcate, dar nefolosite: ${names(unused)}.` : ''}` });
 }
 
+/** Check the 3D scenes of a new composition; what could not be corrected is shown as a warning. */
+async function checkThree(videoId, engine, prompt, assets, pct) {
+  try {
+    const problems = await verifyThree({ engine, prompt, assets,
+      onStart: () => updateProgress(videoId, 'checking_3d', '🧊 Se verifică scenele 3D...', pct),
+      onFix: () => updateProgress(videoId, 'fixing_3d', '🧊 Se corectează scenele 3D...', pct) });
+    if (problems.length) await updateDebug(videoId, { three_error: problems.join(' · ') });
+  } catch (err) { console.warn('[three] check failed:', err.message); }
+}
+
 /** Generate a missing voice (imported versions) and remember where it is. */
 async function restoreVoice(videoId, compositionPath) {
   const file = await ensureNarration(compositionPath);
@@ -338,7 +350,8 @@ function statusPayload(video) {
     compositionUrl: viewable ? `/api/video/${video.id}/composition` : null,
     downloadUrl: video.status === 'ready' ? `/api/video/${video.id}/download` : null,
     error: video.error,
-    warnings: debugInfo?.audio_error ? [{ type: 'audio', message: debugInfo.audio_error }] : [],
+    warnings: [['audio', debugInfo?.audio_error], ['3d', debugInfo?.three_error]]
+      .filter(([, message]) => message).map(([type, message]) => ({ type, message })),
     createdAt: video.created_at,
   };
 }
@@ -818,6 +831,7 @@ async function generateInBackground(videoId, prompt, options) {
     if (brandLogoPath) compositionOptions.brandLogoRelPath = 'assets/logo-site.png';
     if (stockVideos.length > 0) compositionOptions.stockVideos = stockVideos;
 
+    compositionOptions.onThree = three => three.use3d ? updateDebug(videoId, { three_skills: three.skills }) : undefined;
     const html = await composeFromPrompt(enrichedPrompt, compositionOptions);
     await updateDebug(videoId, { composition_html: html.substring(0, 5000) });
     await updateProgress(videoId, 'composition_done', '✅ Conținut generat', 30);
@@ -856,6 +870,7 @@ async function generateInBackground(videoId, prompt, options) {
           onRetry: () => updateProgress(videoId, 'placing_materials', '🎞️ Se adaugă materialele noi în scene...', 33) });
       } catch (e) { console.warn('[generate] Could not place the new materials:', e.message); }
     }
+    await checkThree(videoId, engine, enrichedPrompt, projectAssets, 33);
 
     // Narration: first the exact spoken lines and how to say them, then their audio.
     if (audioPrompt.trim() || options.useAudio) {

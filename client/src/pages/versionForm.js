@@ -1,7 +1,7 @@
 /** The editable state of a video: brief plus generation settings. */
 const DEFAULTS = {
   brief: '', audience: '', creativeStyle: '', creativeGoal: '', brandColor: '#7667e8', brandFont: 'Arial',
-  duration: 10, width: 1280, height: 720, useAudio: false, audioPrompt: '', narrationStyle: '', voiceName: 'Kore', useWebsite: false, sourceUrl: '',
+  duration: 10, width: 1280, height: 720, useAudio: false, audioPrompt: '', narrationStyle: '', voiceName: 'Kore', useWebsite: false, sourceUrl: '', threeD: 'auto',
 };
 export const FORM_KEYS = Object.keys(DEFAULTS);
 

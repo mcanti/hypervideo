@@ -25,7 +25,7 @@ export default function ScriptSummary({ videoId, onEdit }) {
       {!data && !error && <p className={styles.muted}>Se încarcă…</p>}
       {script && <>
         <p className={styles.muted}>Voce {script.voice}{script.style ? ` · ${script.style}` : ''}</p>
-        <ol className={styles.lines}>{script.segments.map(line => <li key={line.id}><p>{line.text}</p>{line.direction && <small>{line.direction}</small>}</li>)}</ol>
+        <ol className={styles.lines}>{script.segments.map(line => <li key={line.id}><p>{line.text}</p>{(line.voice || line.direction) && <small>{[line.voice && `Voce ${line.voice}`, line.direction].filter(Boolean).join(' · ')}</small>}</li>)}</ol>
       </>}
       {data && !script && (data.narrationText
         ? <><p className={styles.warning}>Versiune mai veche: textul de mai jos poate amesteca indicații cu replici. Deschide editorul și alege „Script din textul actual”.</p><p className={styles.legacy}>{data.narrationText}</p></>

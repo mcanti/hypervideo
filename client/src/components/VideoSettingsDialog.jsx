@@ -48,6 +48,15 @@ export default function VideoSettingsDialog({ form, onChange, versionLabel, onCl
             <small>La generare, imaginile de pe site (logo, capturi, fotografii) se salvează în „Materiale”.</small>
           </>}
         </section>
+
+        <label className={styles.field}><span>Efecte 3D</span>
+          <select value={form.threeD} onChange={event => set('threeD')(event.target.value)} aria-describedby="three-hint">
+            <option value="auto">Automat (când brief-ul le cere)</option>
+            <option value="on">Mereu</option>
+            <option value="off">Niciodată</option>
+          </select>
+        </label>
+        <p id="three-hint" className={styles.note}>Scenele 3D (Three.js) se generează și se randează mai lent.</p>
       </div>
     </Modal>
   );

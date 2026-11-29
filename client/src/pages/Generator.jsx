@@ -229,7 +229,7 @@ export default function Generator({ project = null, projectTitle = null, project
     if (!text) return;
     // The version stores these options, so its brief and settings can be reopened.
     const options = { quality: 'draft', audience, creativeStyle, creativeGoal, duration: Number(duration) || 10, width, height, useAudio, voiceName,
-      useWebsite: form.useWebsite, brandColor: form.brandColor, brandFont: form.brandFont, brandColors: [form.brandColor], brandFonts: [form.brandFont] };
+      useWebsite: form.useWebsite, threeD: form.threeD, brandColor: form.brandColor, brandFont: form.brandFont, brandColors: [form.brandColor], brandFonts: [form.brandFont] };
     if (project) { options.projectId = project.id; options.assetIds = assetIdsIn(text); }
     if (useAudio && form.audioPrompt.trim()) options.audioPrompt = form.audioPrompt.trim();
     if (useAudio && form.narrationStyle.trim()) options.narrationStyle = form.narrationStyle.trim();
