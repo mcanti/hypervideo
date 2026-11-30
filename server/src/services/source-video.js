@@ -123,7 +123,7 @@ ${String(brief).slice(0, 4000)}
 """
 Return the title the video seems to have, a faithful summary of at most 120 words, and ${momentCount(seconds)} main points spread over the whole material, in order.
 For each point give "idea" (one or two sentences), and the moment of ${CLIP_MIN} to ${CLIP_MAX} seconds whose picture illustrates it best, close to a frame that shows it: start and end as MM:SS (or H:MM:SS), kind "clip" when movement matters (a person acting, a demonstration) or "frame" for a still such as a chart, screen or title, and "shows" saying exactly what is visible in that frame.
-Write "summary" and "idea" in the language of the request. State only what the frames show or the transcript says; never invent facts or times.`;
+Write "summary" and "idea" in the language the request asks for; if it asks for none, in the language it is written in. State only what the frames show or the transcript says; never invent facts or times.`;
 
 /**
  * `frames` are `{t, data}` JPEGs and `transcript` timed segments. This is all

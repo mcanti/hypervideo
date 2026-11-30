@@ -8,7 +8,7 @@ import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from align_narration import align_file
-from transcribe_audio import transcribe_file
+from transcribe_audio import transcribe_file, detect_language
 
 MAX_BODY = 140 * 1024 * 1024
 lock = threading.Lock()  # Models are memory hungry; serialize access and model changes.
@@ -44,10 +44,10 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(size))
             transcript, language = body.get('transcript'), body.get('language')
             if self.path == '/align':
-                if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 30000 or not isinstance(language, str) or not re.fullmatch(LANGUAGE, language):
-                    self.reply(400, {'error': 'Invalid transcript or language'})
+                if not isinstance(transcript, str) or not transcript.strip() or len(transcript) > 30000:
+                    self.reply(400, {'error': 'Invalid transcript'})
                     return
-            elif language is not None and (not isinstance(language, str) or not re.fullmatch(LANGUAGE, language)):
+            if language is not None and (not isinstance(language, str) or not re.fullmatch(LANGUAGE, language)):
                 self.reply(400, {'error': 'Invalid language'})
                 return
             audio = base64.b64decode(body.get('audio', ''), validate=True)
@@ -63,6 +63,9 @@ class Handler(BaseHTTPRequestHandler):
                     result = transcribe_file(filename, language)
                 self.reply(200, result)
                 return
+            if language is None:
+                with transcribe_lock:
+                    language = detect_language(filename)
             with lock:
                 words = align_file(filename, transcript, language)
             if not words:

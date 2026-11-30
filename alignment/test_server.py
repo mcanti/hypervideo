@@ -24,7 +24,7 @@ def transcribe_file(path, language=None):
     return {'language': language or 'en', 'segments': [{'start': 0.0, 'end': 1.5, 'text': 'hello'}]}
 
 sys.modules['align_narration'] = types.SimpleNamespace(align_file=align_file)
-sys.modules['transcribe_audio'] = types.SimpleNamespace(transcribe_file=transcribe_file)
+sys.modules['transcribe_audio'] = types.SimpleNamespace(transcribe_file=transcribe_file, detect_language=lambda path: 'en')
 spec = importlib.util.spec_from_file_location('align_server', Path(__file__).with_name('server.py'))
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -57,6 +57,11 @@ class WorkerTest(unittest.TestCase):
         path, audio, transcript, language = seen[-1]
         self.assertEqual((audio, transcript, language), (b'audio', 'salut', 'ro'))
         self.assertFalse(os.path.exists(path))
+
+    def test_recognises_the_language_when_none_is_given(self):
+        status, _ = self.request({'audio':base64.b64encode(b'audio').decode(),'transcript':'hello'})
+        self.assertEqual(status, 200)
+        self.assertEqual(seen[-1][3], 'en')
 
     def test_ignores_the_port_of_the_web_server(self):
         with mock.patch.dict(os.environ, {'PORT': '3017'}):

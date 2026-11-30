@@ -10,6 +10,7 @@ import { studioRoot } from './studio-store.js';
 
 const MODEL = 'gemini-3.8-flash-tts';
 const API = 'https://generativelanguage.googleapis.com/v1beta/interactions';
+const NOTES_API = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent';
 const RETRY_STATUS = new Set([429, 500, 502, 503]);
 export const SPEECH_KEY = /^[0-9a-f]{64}$/;
 
@@ -43,18 +44,42 @@ const findAudio = value => {
   return null;
 };
 
-async function request(body, attempt = 0) {
+async function request(body, url = API, attempt = 0) {
   let response;
   try {
-    response = await fetch(API, { method: 'POST', headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
+    response = await fetch(url, { method: 'POST', headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
   } catch { throw problem(502, 'Serviciul de voce nu răspunde.'); }
   if (RETRY_STATUS.has(response.status) && attempt < 2) {
     await new Promise(resolve => setTimeout(resolve, 2000 * (attempt + 1) ** 2));
-    return request(body, attempt + 1);
+    return request(body, url, attempt + 1);
   }
   if (response.status === 429) throw problem(429, 'Limita de generare a vocii a fost atinsă. Încearcă mai târziu.');
   if (!response.ok) throw problem(502, `Serviciul de voce a răspuns cu eroarea ${response.status}: ${(await response.text().catch(() => '')).slice(0, 200)}`);
   return response.json();
+}
+
+/*
+ * Delivery notes written in a language other than the words' made the voice
+ * translate the words into it (English lines came out in Romanian), so the
+ * engine always gets the notes in English.
+ */
+const translations = new Map();
+function englishNotes(notes) {
+  if (!translations.has(notes)) {
+    const job = request({
+      contents: [{ parts: [{ text: `Translate into English these notes about how a voiceover is to be read. Keep names, spellings, quoted text and words showing a pronunciation exactly as written. Reply with the notes only; if they are already in English, repeat them.\n\n${notes}` }] }],
+      generationConfig: { temperature: 0 },
+    }, NOTES_API).then(data => {
+      const text = (data.candidates?.[0]?.content?.parts || []).map(part => part.text || '').join('').trim();
+      if (!text) throw problem(502, 'Indicațiile despre voce nu au putut fi pregătite. Încearcă din nou.');
+      return text.slice(0, 1500);
+    });
+    // A failure is not remembered.
+    job.catch(() => translations.delete(notes));
+    translations.set(notes, job);
+    if (translations.size > 500) translations.delete(translations.keys().next().value);
+  }
+  return translations.get(notes);
 }
 
 /** Return the audio for one line, generating it only if it is not cached yet. */
@@ -64,9 +89,10 @@ export async function speak({ voice = 'Kore', style = '', text, take = 0 }) {
   try { return { key, file, duration: wavInfo(await fs.readFile(file)).duration }; }
   catch (err) { if (err.code !== 'ENOENT') await fs.rm(file, { force: true }); }
   if (!process.env.GEMINI_API_KEY) throw problem(503, 'GEMINI_API_KEY nu este configurată.');
+  const notes = clean(style) ? await englishNotes(clean(style)) : '';
   const data = await request({
     model: MODEL,
-    input: [{ type: 'user_input', content: [{ type: 'text', text: clean(text), ...(clean(style) ? { annotations: [{ type: 'speech_metadata', style: clean(style) }] } : {}) }] }],
+    input: [{ type: 'user_input', content: [{ type: 'text', text: clean(text), ...(notes ? { annotations: [{ type: 'speech_metadata', style: notes }] } : {}) }] }],
     response_format: { type: 'audio' },
     generation_config: { speech_config: [{ voice }] },
   });

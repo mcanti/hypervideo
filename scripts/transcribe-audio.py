@@ -24,16 +24,26 @@ def _run(model, audio_path, language, device):
     return {'language': info.language, 'segments': result, 'device': device}
 
 
-def transcribe_file(audio_path, language=None):
-    """Timed segments of an audio file; the language is detected when not given."""
+def _use(action):
+    """Run `action(model, device)` on the card if there is one, otherwise on the CPU."""
     global _model
     with redirect_stdout(sys.stderr):
         if os.environ.get('WHISPER_DEVICE') == 'cuda':
             try:
                 # Not kept: the card may also drive the screen, so its memory is freed at once.
-                return _run(_load('cuda'), audio_path, language, 'cuda')
+                return action(_load('cuda'), 'cuda')
             except Exception as err:
-                print(f'GPU transcription failed, using the CPU: {err}', file=sys.stderr, flush=True)
+                print(f'GPU speech recognition failed, using the CPU: {err}', file=sys.stderr, flush=True)
         if _model is None:
             _model = _load('cpu')
-        return _run(_model, audio_path, language, 'cpu')
+        return action(_model, 'cpu')
+
+
+def transcribe_file(audio_path, language=None):
+    """Timed segments of an audio file; the language is detected when not given."""
+    return _use(lambda model, device: _run(model, audio_path, language, device))
+
+
+def detect_language(audio_path):
+    """The language spoken at the start of the speech; the rest is not decoded."""
+    return _use(lambda model, device: model.transcribe(audio_path, vad_filter=True, beam_size=1)[1].language)

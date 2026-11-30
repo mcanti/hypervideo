@@ -90,8 +90,8 @@ router.get('/:projectId/:versionId/audio',wrap(async (req,res) => {
 router.post('/:projectId/:versionId/align',wrap(async (req,res) => {
   const data = await load(req.params.projectId,req.params.versionId,req.body?.sourceAssetId);
   if (!data.audioPath) throw fail(400,'A narration audio source is required for alignment.');
-  const transcript = req.body?.transcript ?? data.transcript, language = req.body?.language || 'ro';
-  if (typeof transcript !== 'string' || !transcript.trim() || transcript.length > 30000 || !/^[a-z]{2,3}$/.test(language)) throw fail(400,'Invalid transcript or language.');
+  const transcript = req.body?.transcript ?? data.transcript, language = req.body?.language || undefined;
+  if (typeof transcript !== 'string' || !transcript.trim() || transcript.length > 30000 || (language !== undefined && !/^[a-z]{2,3}$/.test(language))) throw fail(400,'Invalid transcript or language.');
   let clips;
   try { clips = validateTimeline(req.body?.clips || data.clips,data.sourceDuration); } catch (err) { throw fail(400,err.message); }
   let words;

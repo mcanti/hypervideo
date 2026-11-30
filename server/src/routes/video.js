@@ -99,14 +99,14 @@ async function updateDebug(videoId, info) {
 
 // POST /api/video/generate
 router.post('/prompt-assist', async (req, res) => {
-  const { prompt, audience = '', style = '', goal = '', duration = 10, language = 'ro' } = req.body || {};
+  const { prompt, audience = '', style = '', goal = '', duration = 10 } = req.body || {};
   if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 12000) {
     return res.status(400).json({ error: 'A prompt of up to 12000 characters is required.' });
   }
   if (!process.env.GEMINI_API_KEY) return res.status(503).json({ error: 'GEMINI_API_KEY is not configured.' });
   try {
     const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: 'gemini-3.5-flash' });
-    const result = await model.generateContent(`You are a video creative director. Rewrite the user's idea into a clear, actionable brief for an animated video composition. Preserve their intent and language, avoid inventing factual claims, and specify visual direction, scene progression, on-screen text, motion and ending. Preserve every asset reference of the form @[name](id) exactly as written, including its ID. Return only the improved brief, no markdown fences.\nLanguage: ${language === 'en' ? 'English' : 'Romanian'}\nDuration: ${Math.min(120, Math.max(1, Number(duration) || 10))} seconds\nAudience: ${String(audience).slice(0, 500)}\nVisual style: ${String(style).slice(0, 500)}\nGoal: ${String(goal).slice(0, 500)}\nIdea: ${prompt}`);
+    const result = await model.generateContent(`You are a video creative director. Rewrite the user's idea into a clear, actionable brief for an animated video composition. Preserve their intent and language, avoid inventing factual claims, and specify visual direction, scene progression, on-screen text, motion and ending. Preserve every asset reference of the form @[name](id) exactly as written, including its ID. Return only the improved brief, no markdown fences.\nLanguage: write the brief in the language of the idea; the video is in the language the idea asks for, if it names one.\nDuration: ${Math.min(120, Math.max(1, Number(duration) || 10))} seconds\nAudience: ${String(audience).slice(0, 500)}\nVisual style: ${String(style).slice(0, 500)}\nGoal: ${String(goal).slice(0, 500)}\nIdea: ${prompt}`);
     const suggestion = result.response.text().trim();
     const mentions = [...prompt.matchAll(/@\[[^\]]+\]\([0-9a-f-]{36}\)/gi)].map(match => match[0]);
     if (mentions.some(mention => !suggestion.includes(mention))) return res.status(502).json({ error: 'The assistant changed a media reference. Please try again.' });

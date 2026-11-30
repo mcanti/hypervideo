@@ -88,9 +88,10 @@ Rules:
 - "text" holds only words to be spoken: no labels, speaker names, notes, stage directions, quotation marks around the line, or markdown. The only markup allowed inside it is <short pause>, <breath>, <sigh> and <laugh>.
 - If the author's notes contain a script (quoted, or labelled as the voiceover text), use exactly its words, in order, without rewording, translating, adding or dropping any. Only split it between scenes.
 - Notes about voice, tone, pace, emphasis, pronunciation or audio quality belong in "style" or "direction", never in "text". If a pronunciation note says how a web address or abbreviation must sound, describe it in "direction".
-- If there is no script, write one from the brief and the on-screen text, in the language of the on-screen text, within each scene's word limit. Never invent claims.
+- If there is no script, write one from the brief and the on-screen text, within each scene's word limit. Never invent claims.
+- Language of the spoken words: the one the author's notes or the brief explicitly ask for; otherwise the language of the on-screen text. The language that notes, brief or preferred delivery happen to be written in does not decide it, and a script given by the author is never translated.
 - Keep "style" and "direction" in the language of the author's notes, or Romanian if there are none.` },
-    { text: `Author's notes:\n${source.trim() || '(none)'}\n\nPreferred delivery:\n${style.trim() || '(none)'}\n\nBrief:\n${brief}\n\nScenes:\n${sceneList || '1. whole video'}` },
+    { text: `Author's notes:\n${source.trim() || '(none)'}\n\nPreferred delivery (only how it sounds, never which language is spoken):\n${style.trim() || '(none)'}\n\nBrief:\n${brief}\n\nScenes:\n${sceneList || '1. whole video'}` },
   ]);
   const data = JSON.parse(result.response.text().trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, ''));
   const used = new Map();

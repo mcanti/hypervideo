@@ -207,7 +207,7 @@ export default function Generator({ project = null, projectTitle = null, project
   const handleAssist = async () => {
     setAssisting(true); setAssistError(''); setSuggestion('');
     try {
-      const data = await send('/api/video/prompt-assist', { prompt, audience, style: creativeStyle, goal: creativeGoal, duration, language: lang });
+      const data = await send('/api/video/prompt-assist', { prompt, audience, style: creativeStyle, goal: creativeGoal, duration });
       setSuggestion(data.prompt);
     } catch (err) { setAssistError(err.message); }
     finally { setAssisting(false); }

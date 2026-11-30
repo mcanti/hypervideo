@@ -24,7 +24,12 @@ const script = normalizeScript({ voice: 'Kore', style: 'Cald.', segments: [{ id:
 const lengths = { 'Prima replică': 3, 'A doua': 1 };
 
 let dir, previous;
-const api = vi.fn(async (_url, options) => {
+// The delivery notes are translated by one call, the words are spoken by another.
+const isNotes = url => String(url).endsWith(':generateContent');
+const asked = options => JSON.parse(options.body).contents[0].parts[0].text.split('\n\n').slice(1).join('\n\n');
+const speechCalls = () => api.mock.calls.filter(([url]) => !isNotes(url));
+const api = vi.fn(async (url, options) => {
+  if (isNotes(url)) return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: `EN: ${asked(options)}` }] } }] }) };
   const { text } = JSON.parse(options.body).input[0].content[0];
   return { ok: true, status: 200, json: async () => ({ steps: [{ content: [{ type: 'audio', data: tone(lengths[text] || 1).toString('base64') }] }] }) };
 });
@@ -36,9 +41,9 @@ describe('speech', () => {
   it('sends the words and the delivery in separate fields and reuses the audio', async () => {
     const first = await speak({ voice: 'Puck', style: 'calm', text: 'Salut' });
     await speak({ voice: 'Puck', style: 'calm', text: 'Salut' });
-    expect(api).toHaveBeenCalledTimes(1);
-    const body = JSON.parse(api.mock.calls[0][1].body);
-    expect(body.input[0].content[0]).toEqual({ type: 'text', text: 'Salut', annotations: [{ type: 'speech_metadata', style: 'calm' }] });
+    expect(speechCalls()).toHaveLength(1);
+    const body = JSON.parse(speechCalls()[0][1].body);
+    expect(body.input[0].content[0]).toEqual({ type: 'text', text: 'Salut', annotations: [{ type: 'speech_metadata', style: 'EN: calm' }] });
     expect(body.generation_config.speech_config).toEqual([{ voice: 'Puck' }]);
     expect(first.duration).toBe(1);
     expect(speechKey({ voice: 'Puck', style: 'vesel', text: 'Salut' })).not.toBe(first.key);
@@ -59,7 +64,7 @@ describe('narration script', () => {
     api.mockClear();
     const workDir = path.join(dir, 'voices'); await fs.mkdir(workDir, { recursive: true });
     const result = await applyNarration({ workDir, html, script: mixed });
-    const spoken = Object.fromEntries(api.mock.calls.map(([, options]) => { const body = JSON.parse(options.body); return [body.input[0].content[0].text, body.generation_config.speech_config[0].voice]; }));
+    const spoken = Object.fromEntries(speechCalls().map(([, options]) => { const body = JSON.parse(options.body); return [body.input[0].content[0].text, body.generation_config.speech_config[0].voice]; }));
     expect(spoken).toEqual({ 'Eu cu vocea mea': 'Puck', 'Eu cu vocea comună': 'Kore' });
     expect(result.script.segments.map(item => item.voice)).toEqual(['Puck', undefined]);
     expect(() => normalizeScript({ voice: 'Kore', segments: [{ text: 'a', voice: '../x' }] })).toThrow(/replică/);
@@ -102,6 +107,23 @@ describe('narration script', () => {
     expect((await fs.readFile(path.join(workDir, 'index.html'), 'utf8')).match(/id="narration"/g)).toHaveLength(1);
     expect(await ensureNarration(path.join(dir, 'composition-without-script'))).toBeNull();
   });
+  it('gives the voice its notes in English, translated once, and none when there are none', async () => {
+    api.mockClear();
+    await Promise.all(['Unu', 'Doi'].map(text => speak({ voice: 'Puck', style: 'voce caldă', text })));
+    await speak({ voice: 'Puck', text: 'Trei' });
+    expect(api.mock.calls.filter(([url]) => isNotes(url)).map(([, options]) => asked(options))).toEqual(['voce caldă']);
+    const sent = speechCalls().map(([, options]) => JSON.parse(options.body).input[0].content[0]);
+    expect(sent.map(part => part.annotations?.[0].style)).toEqual(['EN: voce caldă', 'EN: voce caldă', undefined]);
+    expect(sent.map(part => part.text).sort()).toEqual(['Doi', 'Trei', 'Unu']);
+  });
+  it('stops rather than sending untranslated notes, and tries again the next time', async () => {
+    api.mockClear();
+    api.mockImplementationOnce(async () => ({ ok: true, status: 200, json: async () => ({ candidates: [] }) }));
+    await expect(speak({ voice: 'Puck', style: 'ton grav', text: 'Patru' })).rejects.toThrow(/Indicațiile/);
+    expect(speechCalls().filter(([, options]) => options.body.includes('Patru'))).toEqual([]);
+    await speak({ voice: 'Puck', style: 'ton grav', text: 'Patru' });
+    expect(speechCalls()).toHaveLength(1);
+  });
   it('removes the narration when no lines remain', async () => {
     const workDir = path.join(dir, 'empty'); await fs.mkdir(workDir, { recursive: true });
     const result = await applyNarration({ workDir, html, script: { ...script, segments: [] } });
@@ -113,5 +135,8 @@ describe('narration script', () => {
     const result = await writeScript({ brief: 'b', scenes: [{ id: 'a', duration: 2, texts: [] }, { id: 'b', duration: 2, texts: [] }], style: 'cald' });
     expect(result.style).toBe('cald');
     expect(result.segments.map(item => [item.sceneId, item.text, item.direction])).toEqual([['b', 'Doi', 'lent'], ['b', 'Trei', '']]);
+    const [instructions, input] = generate.mock.calls[0][0];
+    expect(instructions.text).toContain('otherwise the language of the on-screen text');
+    expect(input.text).toContain('never which language is spoken');
   });
 });

@@ -6,8 +6,9 @@ import { readFile, stat } from 'node:fs/promises';
 const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../scripts/align-narration.py');
 
 /** Align actual speech; no guessed timestamps are returned on failure. */
-export async function alignNarration({ audioPath, transcript, language = 'ro' }) {
-  if (typeof audioPath !== 'string' || !audioPath || typeof transcript !== 'string' || !transcript.trim() || transcript.length > 30000 || !/^[a-z]{2,3}$/.test(language)) {
+/** Without a `language`, the worker recognises it from the audio. */
+export async function alignNarration({ audioPath, transcript, language }) {
+  if (typeof audioPath !== 'string' || !audioPath || typeof transcript !== 'string' || !transcript.trim() || transcript.length > 30000 || (language !== undefined && !/^[a-z]{2,3}$/.test(language))) {
     throw new Error('Invalid audio, transcript or language.');
   }
   if (process.env.WHISPERX_URL) {
@@ -45,6 +46,7 @@ export async function alignNarration({ audioPath, transcript, language = 'ro' })
       } catch (err) { reject(new Error(`Alignment failed: ${err.message}`)); }
     });
     child.stdin.on('error', () => {});
-    child.stdin.end(JSON.stringify({ audioPath, transcript, language }));
+    // The script run in place of the worker cannot recognise the language.
+    child.stdin.end(JSON.stringify({ audioPath, transcript, language: language || 'ro' }));
   });
 }

@@ -67,7 +67,7 @@ You are also the art director. The video must look designed for its subject, not
 
 ## Facts
 - Be inventive with the design, never with the facts. Say only what the brief and the materials say: do not invent offers, prices, anything "free", durations, deadlines, guarantees, results, figures, testimonials or features
-- Decorative labels follow the same rule, and all on-screen text is in the language of the brief
+- Decorative labels follow the same rule. All on-screen text is in the language the brief asks for; if it asks for none, in the language it is written in
 
 ## CRITICAL Rules
 - class="clip" goes ONLY on direct children of #root (scene sections)
@@ -141,7 +141,7 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
   if (three.use3d) brandSection.push('Build the 3D parts of this video with Three.js, following the 3D rules exactly.');
 
   // Said last, because a rich look tempts the model to fill it with made-up words.
-  brandSection.push('Before answering, check every visible word, including small labels and ornaments: it is in the language of the brief and the brief or the materials support it. No English filler labels, and no invented numbers, times, dates, codes, coordinates, app names or claims. Where a design has room for a label and there is nothing true to put in it, leave a shape instead.');
+  brandSection.push('Before answering, check every visible word, including small labels and ornaments: it is in the language the brief asks for (or else is written in) and the brief or the materials support it. No filler labels in another language, and no invented numbers, times, dates, codes, coordinates, app names or claims. Where a design has room for a label and there is nothing true to put in it, leave a shape instead.');
 
   const fullPrompt = brandSection.length > 0
     ? `${userPrompt}\n\n${brandSection.join('\n')}`

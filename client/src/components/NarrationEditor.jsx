@@ -83,7 +83,7 @@ export default function NarrationEditor({projectId, version, assets = [], onAppl
     update('cues', [...data.cues.slice(0,index), {start:first.start,end:Math.max(first.end,second.end),text:`${first.text} ${second.text}`.trim()}, ...data.cues.slice(index+2)]);
   }
   async function align() {
-    try {setBusy(true);setError('');const result=await api(`${base}/align`,json({transcript:data.transcript,language:'ro',clips:data.clips,...(sourceAssetId ? {sourceAssetId} : {})}));change({...data,words:result.words,cues:result.cues});setTimingDirty(false);setTab('subtitles');}
+    try {setBusy(true);setError('');const result=await api(`${base}/align`,json({transcript:data.transcript,clips:data.clips,...(sourceAssetId ? {sourceAssetId} : {})}));change({...data,words:result.words,cues:result.cues});setTimingDirty(false);setTab('subtitles');}
     catch(err){setError(err.message);}finally{setBusy(false);}
   }
   async function apply() {
