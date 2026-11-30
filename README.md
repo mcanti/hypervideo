@@ -211,6 +211,10 @@ cd client && npm run test:watch
 - **Editable subtitles**: Word alignment and manual timing corrections, with SRT/WebVTT export
 - **Rate limiting**: Max 3 concurrent generations, queue depth 10, returns 429 when full
 
+## Aspectul videoclipurilor
+
+La fiecare generare se alege o **direcție vizuală** (paletă, fonturi Google, compoziție, mișcare) dintre cele din `server/src/services/art-direction.js`, alta decât ultimele cinci din proiect. În „Setări video” poți fixa una sau poți renunța. Direcția automată nu se aplică dacă ai scris un „Stil vizual” sau folosești identitatea unui site. Culoarea și fontul proiectului se trimit doar dacă le alegi. Promptul compoziției este în `server/src/services/composer.js`: separă regulile tehnice (stricte) de design (liber) și cere ca textele să vină doar din brief și materiale.
+
 ## Scene 3D (Three.js)
 
 Setarea video **Efecte 3D** (Automat / Mereu / Niciodată) decide dacă o compoziție folosește Three.js. În modul automat, un apel Gemini mic stabilește dacă brief-ul sau ajustarea cer 3D și alege cel mult trei fișe din `server/src/skills/threejs/` (din [cloudai-x/threejs-skills](https://github.com/CloudAI-X/threejs-skills), MIT). Fișele intră în prompt împreună cu regulile din `server/src/services/three-skills.js`, necesare pentru randarea cadru cu cadru.
@@ -239,7 +243,7 @@ Se rezumă un singur video: primul videoclip YouTube menționat. Videoclipul est
 3. Serviciul `alignment` transcrie sunetul local cu faster-whisper, motorul folosit de WhisperX.
 4. Gemini primește **doar cadrele și transcriptul**, nu videoclipul, nu fișierul și nu linkul, și alege ideile și momentele.
 5. `ffmpeg` decupează clipurile și cadrele alese, iar descărcarea se șterge. Clipurile au cel mult 8 s, în total cel mult 60 s și 25% din partea analizată; restul momentelor devin cadre.
-6. Compoziția și narațiunea se scriu din sumar (numai text), iar sursa este afișată pe ecran.
+6. Compoziția și narațiunea se scriu din sumar (numai text). Pe ecran nu se adaugă o linie cu sursa; dacă publici sumarul, menționează sursa în descrierea lui.
 
 **Control asupra costului:** în setările video-sumarului alegi intervalul („De la” / „Până la”, ca `mm:ss`) și numărul de cadre. Un cadru costă aproximativ 260 de tokeni Gemini. Consumul real (cadre, tokeni, MB descărcați, interval) apare sub previzualizare, la „Analiza sursei”. Se analizează cel mult 60 de minute odată, dintr-un videoclip de cel mult 12 ore; transmisiunile în direct sunt refuzate.
 

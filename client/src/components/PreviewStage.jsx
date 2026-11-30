@@ -153,6 +153,7 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
       <div className={styles.details}>
         {error && <div className={styles.error} role="alert"><AlertCircle size={16} /><span>{error}</span></div>}
         {hasPreview && warnings.map(warning => <div className={styles.warning} role="status" key={warning.type}><AlertCircle size={16} /><span><b>{t(WARNING_LABELS[warning.type] || WARNING_LABELS.audio)}</b> {warning.message}</span></div>)}
+        {hasPreview && status?.debugInfo?.art_direction && <p className={styles.direction}>Direcție vizuală: <b>{status.debugInfo.art_direction}</b></p>}
         {hasPreview && status?.debugInfo?.source_video?.consumption && <Consumption {...status.debugInfo.source_video.consumption} />}
         {safeArea && safeWarning && <p className={styles.warning} role="status">Textul vizibil depășește ghidul de zonă sigură și poate fi acoperit sau decupat.</p>}
         {scenes.length > 0 && <div className={styles.scenes}>

@@ -18,7 +18,7 @@ export default function SourceVideoBox({ source, form, onChange, onEdit }) {
   return <section className={styles.box} aria-label="Video sursă">
     <header><Clapperboard size={16} /><div><strong>Video-sumar din {link ? 'YouTube' : 'videoclipul încărcat'}</strong>
       <span title={title}>{title}{link?.youtube.author ? ` · ${link.youtube.author}` : ''}</span></div></header>
-    <p>Videoclipul este prelucrat aici: cadrele sunt alese și sunetul e transcris local. AI primește doar cadre și transcript, apoi se decupează secvențe scurte. Sursa este afișată pe ecran.</p>
+    <p>Videoclipul este prelucrat aici: cadrele sunt alese și sunetul e transcris local. AI primește doar cadre și transcript, apoi se decupează secvențe scurte.</p>
     {link ? <div className={styles.row}>
       <span>{describeSource(link.youtube)}</span>
       <button type="button" onClick={onEdit}><Settings size={13} /> Setări video</button>

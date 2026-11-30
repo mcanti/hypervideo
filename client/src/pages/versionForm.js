@@ -1,6 +1,6 @@
 /** The editable state of a video: brief plus generation settings. */
 const DEFAULTS = {
-  brief: '', audience: '', creativeStyle: '', creativeGoal: '', brandColor: '#7667e8', brandFont: 'Arial',
+  brief: '', audience: '', creativeStyle: '', creativeGoal: '', brandColor: '', brandFont: '', artStyle: 'auto',
   duration: 10, width: 1280, height: 720, useAudio: false, audioPrompt: '', narrationStyle: '', voiceName: 'Kore', useWebsite: false, sourceUrl: '', threeD: 'auto',
   // Recap of an uploaded clip: its own settings, and the clip whose rights confirmation was unticked.
   // (A YouTube material keeps these with it.)
@@ -8,11 +8,19 @@ const DEFAULTS = {
 };
 export const FORM_KEYS = Object.keys(DEFAULTS);
 
+// Before "automatic" existed, every video carried these two as if they had been chosen.
+function dropOldDefaults(form, settings) {
+  if (settings?.artStyle !== undefined) return form;
+  if (form.brandColor === '#7667e8') form.brandColor = '';
+  if (form.brandFont === 'Arial') form.brandFont = '';
+  return form;
+}
+
 export function draftForm({ brief = '', settings = {} } = {}) {
   const form = { ...DEFAULTS };
   for (const key of FORM_KEYS) if (settings?.[key] !== undefined && settings[key] !== null) form[key] = settings[key];
   form.brief = brief || '';
-  return form;
+  return dropOldDefaults(form, settings);
 }
 
 /** The form as it was when a version was created; older versions miss some keys. */
@@ -23,7 +31,7 @@ export function versionForm(version) {
   form.useWebsite = settings.useWebsite ?? !!settings.sourceUrl;
   if (settings.brandColor === undefined && settings.brandColors?.[0]) form.brandColor = settings.brandColors[0];
   if (settings.brandFont === undefined && settings.brandFonts?.[0]) form.brandFont = settings.brandFonts[0];
-  return form;
+  return dropOldDefaults(form, settings);
 }
 
 // Generation trims text, so surrounding spaces do not count as a change.

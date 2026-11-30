@@ -1,7 +1,7 @@
 import { Globe } from 'lucide-react';
 import Modal from './Modal.jsx';
 import { useTranslation } from '../i18n/useTranslation.jsx';
-import { RESOLUTIONS } from '../constants.js';
+import { RESOLUTIONS, ART_STYLES } from '../constants.js';
 import styles from './VideoSettingsDialog.module.css';
 
 const FONTS = ['Arial', 'Georgia', 'Verdana', 'Tahoma', 'Trebuchet MS'];
@@ -19,6 +19,14 @@ export default function VideoSettingsDialog({ form, onChange, versionLabel, onCl
         <p className={styles.note}>{versionLabel ? `Pornesc de la ${versionLabel}. ` : ''}Modificările se aplică la următoarea generare; versiunile existente rămân neschimbate.</p>
         <section className={styles.section} aria-label="Direcție creativă">
           <strong>Direcție creativă</strong>
+          <label className={styles.field}><span>Direcție vizuală</span>
+            <select value={form.artStyle} onChange={event => set('artStyle')(event.target.value)} aria-describedby="art-hint">
+              <option value="auto">Automată (alta la fiecare generare)</option>
+              {ART_STYLES.map(style => <option key={style.id} value={style.id}>{style.label}</option>)}
+              <option value="none">Fără (doar brief-ul)</option>
+            </select>
+          </label>
+          <small id="art-hint">Cea automată nu se aplică dacă scrii un „Stil vizual” sau folosești identitatea unui site.</small>
           {DIRECTION.map(([key, label, placeholder]) => <label className={styles.field} key={key}><span>{label}</span>
             <input type="text" maxLength={500} value={form[key]} placeholder={placeholder} onChange={event => set(key)(event.target.value)} />
           </label>)}
@@ -37,8 +45,13 @@ export default function VideoSettingsDialog({ form, onChange, versionLabel, onCl
           </label>
         </div>
         <div className={styles.row}>
-          <label className={styles.field}><span>Culoare proiect</span><input type="color" value={form.brandColor} onChange={event => set('brandColor')(event.target.value)} /></label>
-          <label className={styles.field}><span>Font proiect</span><select value={form.brandFont} onChange={event => set('brandFont')(event.target.value)}>{FONTS.map(font => <option key={font}>{font}</option>)}</select></label>
+          <div className={styles.field}><span>Culoare proiect</span>
+            <div className={styles.color}>
+              <label className={styles.check}><input type="checkbox" checked={!!form.brandColor} onChange={event => set('brandColor')(event.target.checked ? '#7667e8' : '')} /><span>Impusă</span></label>
+              {form.brandColor ? <input type="color" aria-label="Culoare proiect" value={form.brandColor} onChange={event => set('brandColor')(event.target.value)} /> : <small>automată</small>}
+            </div>
+          </div>
+          <label className={styles.field}><span>Font proiect</span><select value={form.brandFont} onChange={event => set('brandFont')(event.target.value)}><option value="">Automat</option>{FONTS.map(font => <option key={font}>{font}</option>)}</select></label>
         </div>
 
         <section className={styles.section}>

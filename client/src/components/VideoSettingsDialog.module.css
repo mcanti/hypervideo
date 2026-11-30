@@ -9,4 +9,8 @@
 .section strong { font-size:13px; }
 .section small { color:#8b90a2; font-size:11px; }
 .check { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600; cursor:pointer; }
+.color { display:flex; align-items:center; gap:10px; min-height:34px; }
+.color small { color:#8b90a2; font-weight:400; }
+.field .color input[type="checkbox"] { width:auto; padding:0; }
+.field .color .check { font-size:12px; font-weight:400; }
 .done { padding:8px 18px; border:0; border-radius:8px; background:#7667e8; color:#fff; font:inherit; font-size:13px; font-weight:600; cursor:pointer; }

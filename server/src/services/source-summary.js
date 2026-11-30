@@ -13,7 +13,6 @@ import { probeSource, downloadSource, videoFacts, cutClip, grabFrame, extractAud
 import { selectFrames } from './source-frames.js';
 import { transcribe } from './transcription.js';
 import { addAsset } from './project-assets.js';
-import { insertIntoRoot } from './composition-html.js';
 import { studioRead, studioRoot } from './studio-store.js';
 import { mediaPath } from './version-pipeline.js';
 
@@ -124,16 +123,6 @@ ${points}
 Footage rules:
 - The source picture is ${width}x${height}. Show it whole, in a box with that aspect ratio and object-fit:contain (never cropped with cover); put the headline and key facts in the space left over.
 - A clip is a <video> that is a direct child of #root, placed before its scene section, with id, muted, playsinline, loop, data-scene, and data-start and data-duration equal to the scene's. A still is an <img> inside the scene section.
-- Keep on-screen text short; the narration tells the details. Leave the bottom 70px free and add no source credit: it is added automatically.`;
-}
-
-const escape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** Name the source on screen for the whole video. It can be edited like any element. */
-export function addCredit(html, { title, author, url }) {
-  if (html.includes('id="www2video-source"')) return html;
-  const width = Number(html.match(/data-width="(\d+)"/)?.[1]) || 1280;
-  const address = url ? `youtu.be/${new URL(url).searchParams.get('v')}` : '';
-  const credit = [title, author, address].filter(Boolean).map(escape).join(' · ');
-  return insertIntoRoot(html, `<div id="www2video-source" style="position:absolute;left:24px;bottom:20px;max-width:64%;z-index:40;font-family:Arial,sans-serif;font-size:${Math.max(13, Math.round(width / 52))}px;line-height:1.35;color:#ffffff;text-shadow:0 1px 4px rgba(0,0,0,0.9);">Sursa: ${credit}</div>`);
+- Keep on-screen text short; the narration tells the details.
+- Add no "Sursa"/"Source" line, credit footer or web address on screen.`;
 }

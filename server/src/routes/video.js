@@ -25,9 +25,10 @@ import { saveSiteMaterials } from '../services/site-materials.js';
 import { describeScenes } from '../services/scene-editor.js';
 import { videoFileName } from '../services/download-name.js';
 import { renderOptions, resolutionPreset } from '../services/render-options.js';
+import { chooseDirection, findDirection } from '../services/art-direction.js';
 import { findVideoLink, findVideoAsset, findLinkAsset, asksForSummary, withoutVideoLinks, analysisChoices } from '../services/source-video.js';
 import { videoInfo } from '../services/youtube-assets.js';
-import { prepareSummary, summaryPrompt, addCredit } from '../services/source-summary.js';
+import { prepareSummary, summaryPrompt } from '../services/source-summary.js';
 import { writeScript, applyNarration, readScript, ensureNarration } from '../services/narration-script.js';
 
 const router = Router();
@@ -145,6 +146,10 @@ async function sourceVideoOf(prompt, projectId) {
 /** YouTube materials of a project. They have no file, so versions do not list them. */
 const linkedVideos = projectId => studioRead(data => data.assets.filter(asset => asset.projectId === projectId && isLinkAsset(asset)));
 
+/** The art directions of a project's videos, newest first, each once. */
+const recentDirections = projectId => studioRead(data => [...new Set(data.versions.filter(version => version.projectId === projectId)
+  .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map(version => version.settings?.artDirection).filter(Boolean))]);
+
 // The title shown before a video is added, from YouTube's public embed information.
 router.get('/source-info', async (req, res) => {
   const link = findVideoLink(req.query.url);
@@ -179,6 +184,11 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
     const audioPrompt = options.audioPrompt || '';
     const sourceUrl = options.sourceUrl || '';
     const initialProgress = JSON.stringify({ step: 'queued', message: 'In queue...', pct: 0 });
+
+    // Chosen here, not by the request, and kept with the version.
+    const direction = chooseDirection({ style: options.artStyle, ownLook: !!(String(options.creativeStyle || '').trim() || sourceUrl),
+      recent: options.projectId ? await recentDirections(options.projectId) : [] });
+    options = { ...options, artDirection: direction?.id || null };
 
     const voiceName = options.voiceName || 'Kore';
     let version = null;
@@ -331,7 +341,9 @@ async function surpriseInBackground(videoId, parent, parentVersion, version) {
   const orientation = composition.width > composition.height ? 'landscape' : composition.width < composition.height ? 'portrait' : 'square';
   const added = await gatherStock(version.projectId, plan.stock, { concept: `${plan.concept}. ${plan.intent}`, orientation });
   const brief = surpriseBrief(plan.brief, [...version.assets, ...await linkedVideos(version.projectId)], added);
-  const next = { ...settings, duration, width: composition.width, height: composition.height, useAudio, audioPrompt: plan.narration };
+  // The new concept brings its own look; only a direction picked by the person stays.
+  const next = { ...settings, duration, width: composition.width, height: composition.height, useAudio, audioPrompt: plan.narration,
+    artDirection: chooseDirection({ style: settings.artStyle, ownLook: true })?.id || null };
   const instruction = `Surprinde-mă: ${plan.concept}. ${plan.changes}`;
   const revised = await reviseVersion(version, { prompt: brief, instruction, settings: next, assetIds: added.map(entry => entry.asset.id) });
   const db = await getDb();
@@ -905,6 +917,8 @@ async function generateInBackground(videoId, prompt, options) {
     if (brandLogoPath) compositionOptions.brandLogoRelPath = 'assets/logo-site.png';
     if (stockVideos.length > 0) compositionOptions.stockVideos = stockVideos;
 
+    const look = findDirection(options.artDirection);
+    if (look) await updateDebug(videoId, { art_direction: look.label });
     compositionOptions.onThree = three => three.use3d ? updateDebug(videoId, { three_skills: three.skills }) : undefined;
     const html = await composeFromPrompt(enrichedPrompt, compositionOptions);
     await updateDebug(videoId, { composition_html: html.substring(0, 5000) });
@@ -945,10 +959,6 @@ async function generateInBackground(videoId, prompt, options) {
       } catch (e) { console.warn('[generate] Could not place the new materials:', e.message); }
     }
     await checkThree(videoId, engine, enrichedPrompt, projectAssets, 33);
-    if (summary) {
-      const file = path.join(workDir, 'index.html');
-      await fs.writeFile(file, addCredit(await fs.readFile(file, 'utf8'), summary));
-    }
 
     // Narration: first the exact spoken lines and how to say them, then their audio.
     if (audioPrompt.trim() || options.useAudio) {

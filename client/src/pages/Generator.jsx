@@ -250,7 +250,7 @@ export default function Generator({ project = null, projectTitle = null, project
     if (!text || blocked) return;
     // The version stores these options, so its brief and settings can be reopened.
     const options = { quality: 'draft', audience, creativeStyle, creativeGoal, duration: Number(duration) || 10, width, height, useAudio, voiceName,
-      useWebsite: form.useWebsite, threeD: form.threeD, brandColor: form.brandColor, brandFont: form.brandFont, brandColors: [form.brandColor], brandFonts: [form.brandFont] };
+      useWebsite: form.useWebsite, threeD: form.threeD, brandColor: form.brandColor, brandFont: form.brandFont, brandColors: [form.brandColor].filter(Boolean), brandFonts: [form.brandFont].filter(Boolean), artStyle: form.artStyle };
     if (project) { options.projectId = project.id; options.assetIds = assetIdsIn(text); }
     if (source?.link) {
       // The server reads the choices from the material; these keep the version's settings in step.

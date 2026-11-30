@@ -43,3 +43,10 @@ export const RESOLUTIONS = [
   { value: '1080x1080', label: '1080×1080 (Square)' },
 ];
 
+/** Looks a video can be given; keep in step with server/src/services/art-direction.js. */
+export const ART_STYLES = [
+  { id: 'editorial', label: 'Revistă editorială' }, { id: 'brutalist', label: 'Brutalist' }, { id: 'swiss', label: 'Grilă elvețiană' },
+  { id: 'poster', label: 'Afiș tipografic' }, { id: 'cinematic', label: 'Cinematografic' }, { id: 'data', label: 'Infografic' },
+  { id: 'collage', label: 'Colaj de hârtie' }, { id: 'gradient', label: 'Gradient luminos' }, { id: 'blueprint', label: 'Plan tehnic' },
+  { id: 'retro', label: 'Retro anii ’70' },
+];

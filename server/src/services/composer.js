@@ -1,6 +1,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { repairComposition } from './composition-repair.js';
 import { selectThreeSkills, threeGuide } from './three-skills.js';
+import { findDirection } from './art-direction.js';
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
@@ -48,21 +49,25 @@ IMPORTANT — You MUST follow the HyperFrames pattern EXACTLY:
 - GSAP timeline: const tl = gsap.timeline({ paused: true }); window.__timelines["main"] = tl;
 - GSAP targets use CSS selectors like tl.from("#scene-0 h1", { ... })
 - NO exit animations — the clip lifecycle handles hiding scenes
-- Use ONLY entrance animations (gsap.from)
-- Animations: 0.3-0.6s duration, vary eases (power2.out, power3.out, back.out, etc.)
+- Animate with tl.from or tl.fromTo: transforms, opacity, clip-path, SVG stroke drawing, staggers. Elements may keep moving slowly while their scene lasts (a push-in, a drift) as a finite tween on the timeline
+- Give the motion a character of its own: vary durations and eases (power, expo, back, elastic, sine, steps) instead of the same fade-up everywhere
 - First animation offset by 0.1-0.3s
-- Deterministic: no Math.random(), no Date.now()
+- Deterministic: no Math.random(), no Date.now(), never repeat: -1
 
-## Visual Style
-- Dark background with accent color
-- Professional typography matching the subject
-- Font sizes: headlines 42px+, body 18px+, labels 14px+
-- Use real web-safe font names: Arial, Georgia, Impact, Tahoma, Times New Roman, Trebuchet MS, Verdana, Courier New
-- If brand-specific fonts (e.g. Inter, Roboto, Poppins) are suggested in the prompt, you MAY use them — they will be pre-loaded
+## Visual design — be bold and specific
+You are also the art director. The video must look designed for its subject, not filled into a template.
+- Choose background, palette, typography, layout and motion to fit the subject and any art direction given. Light, dark and saturated looks are all valid.
+- Do not fall back on the generic look: a near-black background, centred stacked text, translucent rounded cards, purple accents or Arial. Use one of these only if the brief or the direction asks for it.
+- Compose every scene differently: for example full-bleed type, a split screen, an asymmetric grid, an oversized number, a diagram or illustration drawn with inline SVG or CSS shapes. Keep one visual thread across the scenes.
+- Fonts: any Google Fonts family, loaded in <head> with <link href="https://fonts.googleapis.com/css2?family=...&display=swap" rel="stylesheet">. Pick families that support the language of the text (Romanian needs ă â î ș ț). End every font-family with a generic fallback.
 - NEVER use CSS variables like var(--font-body) or var(--primary-font) in font-family
-- Always include a web-safe fallback: e.g. font-family: 'Inter', Arial, sans-serif
-- Padding inside scenes: 80px minimum on all sides
+- Readability comes first: strong contrast; font sizes headlines 42px+, body 18px+, labels 14px+; text stays at least 6% of the width away from the edges and never overlaps other text. Decorative shapes may bleed off the frame.
+- Capitals carry accents above them (Î, Â, Ă): give headlines a line-height of at least 1.2, and leave that room inside any overflow:hidden or clip-path reveal, so no accent is cut or touches the line above
 - If you use Unicode symbols / emojis, use ONLY common standard ones (👉 ⭐ ✅ ❌ 🚀 👨‍💻 etc.) — avoid obscure emoji that may show as missing glyphs
+
+## Facts
+- Be inventive with the design, never with the facts. Say only what the brief and the materials say: do not invent offers, prices, anything "free", durations, deadlines, guarantees, results, figures, testimonials or features
+- Decorative labels follow the same rule, and all on-screen text is in the language of the brief
 
 ## CRITICAL Rules
 - class="clip" goes ONLY on direct children of #root (scene sections)
@@ -106,11 +111,15 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
   if (options.mediaUrls?.length) {
     brandSection.push(`The user supplied these direct media URLs. Use them as image or video elements as appropriate to the user's brief. Preserve each URL exactly and do not invent additional assets:\n${options.mediaUrls.map((url, i) => `${i + 1}. ${url}`).join('\n')}`);
   }
-  if (options.brandColors) {
-    brandSection.push(`Brand color palette: ${JSON.stringify(options.brandColors)}. Use these as accent colors.`);
+  const direction = findDirection(options.artDirection);
+  if (direction) brandSection.push(`Art direction for this video. Follow its palette, typography, composition and motion; where the brief asks for something else, the brief wins:\n${direction.brief}`);
+  // Only colours and fonts somebody chose: they take precedence over the direction's.
+  const colors = (options.brandColors || []).filter(Boolean), fonts = (options.brandFonts || []).filter(Boolean);
+  if (colors.length) {
+    brandSection.push(`Brand color palette: ${JSON.stringify(colors)}. Use these as accent colors.`);
   }
-  if (options.brandFonts) {
-    brandSection.push(`Use these fonts if available: ${JSON.stringify(options.brandFonts)}. Fall back to real font names if not.`);
+  if (fonts.length) {
+    brandSection.push(`Use these fonts if available: ${JSON.stringify(fonts)}. Fall back to real font names if not.`);
   }
   if (options.websiteName) {
     brandSection.push(`Website/brand name: ${options.websiteName}. Include it in the content.`);
@@ -130,6 +139,9 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
   await options.onThree?.(three);
   const threeRules = three.use3d ? await threeGuide(three.skills, { width, height }) : '';
   if (three.use3d) brandSection.push('Build the 3D parts of this video with Three.js, following the 3D rules exactly.');
+
+  // Said last, because a rich look tempts the model to fill it with made-up words.
+  brandSection.push('Before answering, check every visible word, including small labels and ornaments: it is in the language of the brief and the brief or the materials support it. No English filler labels, and no invented numbers, times, dates, codes, coordinates, app names or claims. Where a design has room for a label and there is nothing true to put in it, leave a shape instead.');
 
   const fullPrompt = brandSection.length > 0
     ? `${userPrompt}\n\n${brandSection.join('\n')}`

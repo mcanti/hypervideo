@@ -8,7 +8,7 @@ import { execFileSync } from 'node:child_process';
 // Gemini is replaced, yt-dlp and the transcription worker are stand-ins, ffmpeg is real.
 const analyze = vi.fn();
 vi.mock('./source-video.js', async original => ({ ...await original(), analyzeVideo: (...args) => analyze(...args) }));
-const { prepareSummary, summaryPrompt, addCredit, analysedPart } = await import('./source-summary.js');
+const { prepareSummary, summaryPrompt, analysedPart } = await import('./source-summary.js');
 const { probeSource, downloadSource, videoFacts } = await import('./source-footage.js');
 const { studioWrite, studioRead, assetFile } = await import('./studio-store.js');
 
@@ -145,7 +145,7 @@ describe('preparing a recap', () => {
   });
 });
 
-describe('composition instructions and credit', () => {
+describe('composition instructions', () => {
   const summary = { title: 'A <b> & B', author: 'Autor', url: URL_, summary: 'S', width: 1280, height: 720, moments: [
     { idea: 'Idee', shows: 'ecran', kind: 'clip', start: 1, end: 6, asset: { id: '22222222-2222-4222-8222-222222222222', mime: 'video/mp4' } },
   ] };
@@ -154,11 +154,7 @@ describe('composition instructions and credit', () => {
     expect(prompt).toContain('1. Idee\n   Material: media/22222222-2222-4222-8222-222222222222.mp4 (video clip, 5.0s). It shows: ecran');
     expect(prompt).toContain('object-fit:contain');
   });
-  it('names the source once, inside the stage, as plain text', () => {
-    const html = '<html><body><div id="root" data-composition-id="main" data-width="720"><section id="a"></section></div></body></html>';
-    const out = addCredit(html, summary);
-    expect(out).toContain('Sursa: A &lt;b&gt; &amp; B · Autor · youtu.be/PmkWP0muTqI</div>\n</div></body>');
-    expect(addCredit(out, summary)).toBe(out);
-    expect(addCredit(html, { title: 'Fișier', author: '', url: null })).toContain('Sursa: Fișier</div>');
+  it('asks for no source footer on screen', () => {
+    expect(summaryPrompt(summary)).toContain('Add no "Sursa"/"Source" line, credit footer or web address on screen.');
   });
 });

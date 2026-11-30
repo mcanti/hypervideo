@@ -117,7 +117,7 @@ describe('generating a recap', () => {
     expect(status.debugInfo.source_video.consumption).toMatchObject({ frames: 12 });
   }, 15000);
 
-  it('adds the footage to the version, tells the composer what to say and credits the source', async () => {
+  it('adds the footage to the version and tells the composer what to say, without a source footer', async () => {
     await choose({ rights: true, narration: false });
     vi.mocked(composeFromPrompt).mockClear(); vi.mocked(prepareSummary).mockClear();
     // No summary words are needed, and a pasted address is not passed on.
@@ -136,7 +136,8 @@ describe('generating a recap', () => {
     expect(version.prompt).toContain(mention);
     expect(version.assets.map(asset => asset.name)).toEqual(['cadru']);
     const composition = (await request(app).get(`/api/video/${response.body.videoId}/composition`)).text;
-    expect(composition).toContain('Sursa: Titlul sursei · Autor · youtu.be/PmkWP0muTqI');
+    expect(composition).not.toContain('Sursa:');
+    expect(composition).not.toContain('www2video-source');
   }, 15000);
 
   it('uses an uploaded clip as the source without placing the whole clip in the video', async () => {
