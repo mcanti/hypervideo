@@ -4,7 +4,8 @@ import { createReadStream } from 'node:fs';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { studioRead, studioWrite, projectDir, assetFile, now } from '../services/studio-store.js';
+import { studioRead, studioWrite, projectDir, assetFile, now, isLinkAsset } from '../services/studio-store.js';
+import { addYouTubeAsset, sourceSettings } from '../services/youtube-assets.js';
 import { downloadMedia, MAX_MEDIA_BYTES } from '../services/media-import.js';
 import { addAsset, importStockAsset } from '../services/project-assets.js';
 import { deleteVersion } from '../services/version-pipeline.js';
@@ -17,7 +18,7 @@ const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res)).catch(next)
 const validId = id => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id);
 const cleanName = value => typeof value === 'string' ? value.trim().slice(0, 200) : '';
 const projectIn = (data, id) => validId(id) && data.projects.find(p => p.id === id);
-const publicAsset = a => { const { storagePath, ...asset } = a; return { ...asset, url: `/api/projects/${a.projectId}/assets/${a.id}/file` }; };
+const publicAsset = a => { const { storagePath, ...asset } = a; return { ...asset, url: isLinkAsset(a) ? a.youtube.url : `/api/projects/${a.projectId}/assets/${a.id}/file` }; };
 const projectExists = (data, req, res) => { const p = projectIn(data, req.params.projectId); if (!p) res.status(404).json({ error: 'Project not found' }); return p; };
 
 router.get('/', wrap(async (_req, res) => {
@@ -102,6 +103,10 @@ router.post('/:projectId/assets/import', wrap(async (req, res) => {
     res.status(201).json(publicAsset(await addAsset(req.params.projectId, req.body.name, buffer, req.body.url)));
   } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 }));
+router.post('/:projectId/assets/youtube', wrap(async (req, res) => {
+  const { asset, created } = await addYouTubeAsset(req.params.projectId, req.body?.url, req.body?.settings);
+  res.status(created ? 201 : 200).json(publicAsset(asset));
+}));
 router.post('/:projectId/assets/stock', wrap(async (req, res) => {
   const { asset, created } = await importStockAsset(req.params.projectId, req.body || {});
   res.status(created ? 201 : 200).json(publicAsset(asset));
@@ -112,16 +117,20 @@ router.get('/:projectId/assets', wrap(async (req,res) => {
 }));
 router.get('/:projectId/assets/:assetId/file', wrap(async (req, res) => {
   const asset = await studioRead(data => projectIn(data, req.params.projectId) && data.assets.find(a => a.id === req.params.assetId && a.projectId === req.params.projectId));
-  if (!asset) return res.status(404).json({ error: 'Asset not found' });
+  if (!asset || isLinkAsset(asset)) return res.status(404).json({ error: 'Asset not found' });
   res.set({ 'Content-Type': asset.mime, 'X-Content-Type-Options': 'nosniff' });
   res.sendFile(assetFile(asset.projectId, asset.id));
 }));
 router.patch('/:projectId/assets/:assetId', wrap(async (req, res) => {
-  const name = cleanName(req.body?.name); if (!name) return res.status(400).json({ error: 'Asset name is required' });
+  const name = cleanName(req.body?.name), choices = req.body?.youtube;
+  if (!name && choices === undefined) return res.status(400).json({ error: 'Asset name is required' });
+  const settings = choices === undefined ? null : sourceSettings(choices);
   const asset = await studioWrite(data => {
     if (!projectIn(data, req.params.projectId)) return null;
-    const item = data.assets.find(a => a.id === req.params.assetId && a.projectId === req.params.projectId); if (!item) return null;
-    item.name = name; return publicAsset(item);
+    const item = data.assets.find(a => a.id === req.params.assetId && a.projectId === req.params.projectId); if (!item || (settings && !isLinkAsset(item))) return null;
+    if (name) item.name = name;
+    if (settings) Object.assign(item.youtube, settings);
+    return publicAsset(item);
   });
   if (!asset) return res.status(404).json({ error: 'Asset not found' }); res.json(asset);
 }));
@@ -147,10 +156,11 @@ router.post('/:projectId/versions', wrap(async (req, res) => {
     if (assets.some(a => !a)) return { error: 'Referenced asset not found', status: 400 };
     const id = randomUUID(); const snapshotDir = path.join(projectDir(project.id), 'versions', id, 'assets');
     try {
-      if (assets.length) await fs.mkdir(snapshotDir, { recursive: true });
-      for (const asset of assets) await fs.copyFile(assetFile(project.id, asset.id), path.join(snapshotDir, asset.id));
+      const files = assets.filter(a => !isLinkAsset(a));
+      if (files.length) await fs.mkdir(snapshotDir, { recursive: true });
+      for (const asset of files) await fs.copyFile(assetFile(project.id, asset.id), path.join(snapshotDir, asset.id));
     } catch (err) { await fs.rm(path.dirname(snapshotDir), { recursive: true, force: true }); throw err; }
-    const version = { id, projectId: project.id, parentId, prompt, instruction, settings, videoId, assets: assets.map(a => ({ id: a.id, name: a.name, mime: a.mime, kind: a.kind, size: a.size })), createdAt: now() };
+    const version = { id, projectId: project.id, parentId, prompt, instruction, settings, videoId, assets: assets.filter(a => !isLinkAsset(a)).map(a => ({ id: a.id, name: a.name, mime: a.mime, kind: a.kind, size: a.size })), createdAt: now() };
     data.versions.push(version); project.updatedAt = now(); return { version };
   });
   if (result.error) return res.status(result.status).json({ error: result.error }); res.status(201).json(result.version);

@@ -227,7 +227,12 @@ Limite: ce desenează un script (conținutul unui canvas 3D) se editează doar c
 
 ## Video-sumar dintr-un video
 
-Un link YouTube în brief (sau un clip din „Materiale” menționat cu `@`, într-un brief care cere un sumar) produce un video-sumar. Utilizatorul confirmă că are dreptul să folosească secvențele. Videoclipul este prelucrat local; ideea de pornire este [bradautomates/claude-video](https://github.com/bradautomates/claude-video) (MIT).
+Un video-sumar pornește din tab-ul „Materiale”:
+
+- **YouTube:** lipește linkul în câmpul de import și apasă „Importă”. Alegi confirmarea dreptului de folosire (bifată implicit), narațiunea, durata, intervalul și numărul de cadre; videoclipul apare între materiale, fără să fie încă descărcat. Menționează-l în brief cu `@`. Setările se schimbă din materiale sau din brief. Un link scris direct în brief, într-o cerere de sumar, nu e acceptat: aplicația propune să-l adauge în materiale.
+- **Fișier încărcat:** menționează clipul cu `@` într-un brief care cere un sumar; aceleași alegeri apar în tab-ul „Brief”.
+
+Se rezumă un singur video: primul videoclip YouTube menționat. Videoclipul este prelucrat local; ideea de pornire este [bradautomates/claude-video](https://github.com/bradautomates/claude-video) (MIT).
 
 1. `yt-dlp` citește titlul și durata, apoi descarcă videoclipul (maximum 720p, cu pista de sunet originală) sau doar intervalul cerut. Un fișier încărcat nu se descarcă.
 2. `ffmpeg` alege cadrele: la schimbările de scenă, completate în pauzele lungi, fără duplicate (JPEG de 512 px, cel mult 40, 70 sau 100).
@@ -236,9 +241,9 @@ Un link YouTube în brief (sau un clip din „Materiale” menționat cu `@`, î
 5. `ffmpeg` decupează clipurile și cadrele alese, iar descărcarea se șterge. Clipurile au cel mult 8 s, în total cel mult 60 s și 25% din partea analizată; restul momentelor devin cadre.
 6. Compoziția și narațiunea se scriu din sumar (numai text), iar sursa este afișată pe ecran.
 
-**Control asupra costului:** în caseta „Video-sumar” alegi intervalul („De la” / „Până la”, ca `mm:ss`) și numărul de cadre. Un cadru costă aproximativ 260 de tokeni Gemini. Consumul real (cadre, tokeni, MB descărcați, interval) apare sub previzualizare, la „Analiza sursei”. Se analizează cel mult 60 de minute odată, dintr-un videoclip de cel mult 12 ore; transmisiunile în direct sunt refuzate.
+**Control asupra costului:** în setările video-sumarului alegi intervalul („De la” / „Până la”, ca `mm:ss`) și numărul de cadre. Un cadru costă aproximativ 260 de tokeni Gemini. Consumul real (cadre, tokeni, MB descărcați, interval) apare sub previzualizare, la „Analiza sursei”. Se analizează cel mult 60 de minute odată, dintr-un videoclip de cel mult 12 ore; transmisiunile în direct sunt refuzate.
 
-Aceeași cerere (video, interval, număr de cadre, durată, brief) refolosește analiza și materialele. Codul: `server/src/services/source-video.js`, `source-footage.js`, `source-frames.js`, `transcription.js`, `source-summary.js`, `scripts/transcribe-audio.py`.
+Aceeași cerere (video, interval, număr de cadre, durată, brief) refolosește analiza și materialele. Codul: `server/src/services/source-video.js`, `source-footage.js`, `source-frames.js`, `transcription.js`, `source-summary.js`, `youtube-assets.js`, `scripts/transcribe-audio.py`.
 
 **Transcriere:** modelul implicit este `small` (`WHISPER_MODEL`), descărcat la prima folosire în volumul modelelor (aproximativ 500 MB). Pe CPU, 10 minute de vorbire au durat aproximativ 3 minute (i7-9850H); `base` este mai rapid și mai puțin precis. Dezvoltarea și producția au nevoie de serviciul `alignment` reconstruit.
 

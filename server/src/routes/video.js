@@ -12,7 +12,7 @@ import { existsSync } from 'fs';
 import { getDb, saveAndClose } from '../services/video-db.js';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { createPipelineVersion, getPipelineVersion, discardPipelineVersion, materializeVersionAssets, resolveMentions, reviseVersion, mediaPath } from '../services/version-pipeline.js';
-import { projectDir, studioRead, studioRoot } from '../services/studio-store.js';
+import { projectDir, studioRead, studioRoot, isLinkAsset } from '../services/studio-store.js';
 import { adjustComposition } from '../services/composition-adjust.js';
 import { verifyThree } from '../services/three-check.js';
 import { annotate } from '../services/element-editor.js';
@@ -25,8 +25,9 @@ import { saveSiteMaterials } from '../services/site-materials.js';
 import { describeScenes } from '../services/scene-editor.js';
 import { videoFileName } from '../services/download-name.js';
 import { renderOptions, resolutionPreset } from '../services/render-options.js';
-import { findVideoLink, findVideoAsset, parseTime } from '../services/source-video.js';
-import { prepareSummary, summaryPrompt, addCredit, FRAME_LIMITS } from '../services/source-summary.js';
+import { findVideoLink, findVideoAsset, findLinkAsset, asksForSummary, withoutVideoLinks, analysisChoices } from '../services/source-video.js';
+import { videoInfo } from '../services/youtube-assets.js';
+import { prepareSummary, summaryPrompt, addCredit } from '../services/source-summary.js';
 import { writeScript, applyNarration, readScript, ensureNarration } from '../services/narration-script.js';
 
 const router = Router();
@@ -129,40 +130,34 @@ router.post('/storyboard', async (req, res) => {
   } catch (err) { console.error('[storyboard]',err.message); res.status(502).json({error:'Storyboard unavailable. Please try again.'}); }
 });
 
-/** The video a brief asks to be summarised: a YouTube link, or an uploaded clip. */
+/** The video a brief asks to be summarised: a YouTube material, or an uploaded clip. */
 async function sourceVideoOf(prompt, projectId) {
-  const link = findVideoLink(prompt);
-  if (link) return { url: link.url, found: link.found };
-  if (!projectId) return null;
-  const asset = findVideoAsset(prompt, await studioRead(data => data.assets.filter(item => item.projectId === projectId)));
-  return asset ? { assetId: asset.id } : null;
+  const assets = projectId ? await studioRead(data => data.assets.filter(item => item.projectId === projectId)) : [];
+  const linked = findLinkAsset(prompt, assets);
+  if (linked) return { url: linked.youtube.url, assetId: linked.id, settings: linked.youtube };
+  const asset = findVideoAsset(prompt, assets);
+  if (asset) return { assetId: asset.id };
+  // Without the video itself, the "summary" of a bare link would be invented.
+  if (findVideoLink(prompt) && asksForSummary(prompt)) throw Object.assign(new Error('Pentru un video-sumar, adaugă linkul YouTube în „Materiale” și menționează-l în brief cu @.'), { status: 400 });
+  return null;
 }
 
-/** The part of the source to analyse (`mm:ss`, either end optional) and the frame limit. */
-function sourceChoices(options) {
-  const [from, to] = [options.sourceFrom, options.sourceTo].map(value => typeof value === 'string' ? value.trim() : '');
-  const start = from ? parseTime(from) : 0, end = to ? parseTime(to) : null;
-  if (start === null || (to && end === null) || (end !== null && end <= start)) throw Object.assign(new Error('Interval invalid. Scrie timpii ca mm:ss, cu sfârșitul după început.'), { status: 400 });
-  const frames = Number(options.sourceFrames);
-  return { range: from || to ? { start, end } : null, maxFrames: FRAME_LIMITS.includes(frames) ? frames : FRAME_LIMITS.at(-1) };
-}
+/** YouTube materials of a project. They have no file, so versions do not list them. */
+const linkedVideos = projectId => studioRead(data => data.assets.filter(asset => asset.projectId === projectId && isLinkAsset(asset)));
 
-// The title shown before generating, from YouTube's public embed information.
+// The title shown before a video is added, from YouTube's public embed information.
 router.get('/source-info', async (req, res) => {
   const link = findVideoLink(req.query.url);
   if (!link) return res.status(400).json({ error: 'Link video invalid.' });
-  try {
-    const response = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(link.url)}`, { signal: AbortSignal.timeout(10000) });
-    if (!response.ok) return res.status(404).json({ error: 'Videoclipul nu este disponibil public.' });
-    const { title, author_name: author } = await response.json();
-    res.json({ title: String(title || '').slice(0, 200), author: String(author || '').slice(0, 120) });
-  } catch { res.status(502).json({ error: 'YouTube nu răspunde.' }); }
+  try { res.json(await videoInfo(link.url)); }
+  catch (err) { res.status(err.status || 502).json({ error: err.message }); }
 });
 
 router.post('/generate', rateLimitGenerate, async (req, res) => {
   let pendingVersion = null;
   try {
-    const { prompt, options = {} } = req.body;
+    const { prompt } = req.body;
+    let { options = {} } = req.body;
     if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 100000 || !options || typeof options !== 'object' || Array.isArray(options)) {
       return res.status(400).json({ error: 'Prompt is required' });
     }
@@ -173,9 +168,12 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
     const videoId = crypto.randomUUID();
     const quality = options.quality || 'draft';
     const sourceVideo = await sourceVideoOf(prompt, options.projectId);
-    if (sourceVideo && !options.projectId) return res.status(400).json({ error: 'A project is required for a video summary.' });
-    if (sourceVideo && options.sourceRights !== true) return res.status(400).json({ error: 'Confirmă că ai dreptul să folosești secvențe din videoclipul sursă.' });
-    const choices = sourceVideo ? sourceChoices(options) : null;
+    // A YouTube material carries its own choices; for an uploaded clip they come with the request.
+    const chosen = sourceVideo?.settings;
+    if (sourceVideo && (chosen ? chosen.rights : options.sourceRights) !== true) return res.status(400).json({ error: 'Confirmă că ai dreptul să folosești secvențe din videoclipul sursă.' });
+    const choices = sourceVideo ? analysisChoices(chosen || { from: options.sourceFrom, to: options.sourceTo, frames: options.sourceFrames }) : null;
+    // The narration of a recap is written from the source, never from an earlier script.
+    if (chosen) options = { ...options, duration: chosen.duration, useAudio: chosen.narration, audioPrompt: '' };
     // A recap needs room for its points.
     const duration = Math.min(Math.max(parseInt(options.duration) || 10, sourceVideo ? 30 : 1), 120);
     const audioPrompt = options.audioPrompt || '';
@@ -263,7 +261,7 @@ async function adjustInBackground(videoId, parent, parentVersion, version) {
     await checkThree(videoId, engine, resolveMentions(parentVersion.prompt, assets), assets, 25);
     await updateProgress(videoId, 'updating_brief', 'Se actualizează brief-ul versiunii...', 35);
     let brief;
-    try { brief = await rewriteBrief({ brief: parentVersion.prompt, instruction: version.instruction, assets: version.assets }); }
+    try { brief = await rewriteBrief({ brief: parentVersion.prompt, instruction: version.instruction, assets: [...version.assets, ...await linkedVideos(version.projectId)] }); }
     catch (err) {
       console.warn('[adjust] brief rewrite failed:', err.message);
       brief = `${parentVersion.prompt}\n\nAjustare: ${version.instruction}`;
@@ -332,7 +330,7 @@ async function surpriseInBackground(videoId, parent, parentVersion, version) {
   if (plan.stock.length) await updateProgress(videoId, 'surprise_stock', `✨ ${plan.concept}: aleg materiale de pe Pexels...`, 7);
   const orientation = composition.width > composition.height ? 'landscape' : composition.width < composition.height ? 'portrait' : 'square';
   const added = await gatherStock(version.projectId, plan.stock, { concept: `${plan.concept}. ${plan.intent}`, orientation });
-  const brief = surpriseBrief(plan.brief, version.assets, added);
+  const brief = surpriseBrief(plan.brief, [...version.assets, ...await linkedVideos(version.projectId)], added);
   const next = { ...settings, duration, width: composition.width, height: composition.height, useAudio, audioPrompt: plan.narration };
   const instruction = `Surprinde-mă: ${plan.concept}. ${plan.changes}`;
   const revised = await reviseVersion(version, { prompt: brief, instruction, settings: next, assetIds: added.map(entry => entry.asset.id) });
@@ -815,8 +813,10 @@ async function generateInBackground(videoId, prompt, options) {
       const footage = summary.moments.map(moment => moment.asset.id);
       options.version = await reviseVersion(options.version, { assetIds: footage });
       options.requiredAssetIds = [...(options.requiredAssetIds || []), ...footage];
-      const reference = options.sourceVideo.found || new RegExp(`@\\[[^\\]]*\\]\\(${options.sourceVideo.assetId}\\)`, 'g');
-      enrichedPrompt = `${enrichedPrompt.replaceAll(reference, '(videoul sursă)')}\n\n${summaryPrompt(summary)}`;
+      // Neither the source's mention nor any web address reaches the composition.
+      const brief = withoutVideoLinks(enrichedPrompt, '(videoul sursă)').replace(/@\[([^\]]*)\]\(([0-9a-f-]+)\)/gi,
+        (mention, name, id) => id === options.sourceVideo.assetId ? '(videoul sursă)' : versionAssets.some(asset => asset.id === id) ? mention : name);
+      enrichedPrompt = `${brief}\n\n${summaryPrompt(summary)}`;
       await updateDebug(videoId, { source_video: { url: summary.url, title: summary.title, consumption: summary.consumption, moments: summary.moments.map(({ idea, kind, start, end }) => ({ idea, kind, start, end })) } });
     }
 

@@ -43,6 +43,8 @@ export function studioWrite(fn) {
   queue = operation.catch(() => {});
   return operation;
 }
+/** A material that is only a link (a YouTube video to summarise): it has no file. */
+export const isLinkAsset = asset => asset?.kind === 'youtube';
 export function projectDir(projectId) { return path.join(studioRoot(), 'projects', projectId); }
 export function assetFile(projectId, assetId) { return path.join(projectDir(projectId), 'assets', assetId); }
 export const now = () => new Date().toISOString();

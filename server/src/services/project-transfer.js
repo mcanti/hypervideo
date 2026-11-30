@@ -4,7 +4,9 @@ import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { studioRead, studioWrite, studioRoot, projectDir, now } from './studio-store.js';
+import { studioRead, studioWrite, studioRoot, projectDir, now, isLinkAsset } from './studio-store.js';
+import { findVideoLink } from './source-video.js';
+import { sourceSettings } from './youtube-assets.js';
 import { getDb, saveAndClose } from './video-db.js';
 import { detectMedia } from './media-import.js';
 import { stockCredit } from './stock-library.js';
@@ -17,6 +19,14 @@ const footageOrigin = source => source && typeof source.title === 'string' ? {
   title: source.title.slice(0, 200), author: String(source.author || '').slice(0, 120),
   start: Number(source.start) || 0, end: Number(source.end) || 0, idea: String(source.idea || '').slice(0, 400),
 } : null;
+// A YouTube material has no file: only its address and choices are carried over.
+const linkedVideo = asset => {
+  const url = findVideoLink(asset.youtube?.url)?.url;
+  if (!url) throw problem(400,'Invalid archive asset.');
+  let choices;
+  try { choices = sourceSettings(asset.youtube); } catch { throw problem(400,'Invalid archive asset.'); }
+  return { url, author: String(asset.youtube.author || '').slice(0, 120), ...choices };
+};
 const siteOrigin = site => typeof site?.host === 'string' && /^https?:\/\//i.test(site.pageUrl || '') ? {host:site.host.slice(0,200),pageUrl:site.pageUrl.slice(0,2048)} : null;
 
 /*
@@ -129,7 +139,8 @@ async function validateArchive(archive, source) {
   if (!archive || archive.format!=='www2video-project' || ![1,2].includes(archive.version) || !archive.project || typeof archive.project.name!=='string' || archive.project.name.length>200 || !Array.isArray(archive.assets) || !Array.isArray(archive.versions) || !archive.videos || !archive.files || Array.isArray(archive.files) || typeof archive.files!=='object' || archive.assets.length>1000 || archive.versions.length>1000) throw problem(400,'Invalid project archive.');
   const assetIds=new Set(), versionIds=new Set(), videoIds=new Set();
   for (const asset of archive.assets) {
-    if (!safeId(asset.id) || assetIds.has(asset.id) || typeof asset.name!=='string' || asset.name.length>200 || !['image','video','audio'].includes(asset.kind) || !/^[-\w.+]+\/[-\w.+]+$/.test(asset.mime || '')) throw problem(400,'Invalid archive asset.');
+    if (!safeId(asset.id) || assetIds.has(asset.id) || typeof asset.name!=='string' || asset.name.length>200 || !['image','video','audio','youtube'].includes(asset.kind) || !/^[-\w.+]+\/[-\w.+]+$/.test(asset.mime || '')) throw problem(400,'Invalid archive asset.');
+    if (isLinkAsset(asset)) linkedVideo(asset);
     assetIds.add(asset.id);
   }
   for (const version of archive.versions) {
@@ -147,6 +158,7 @@ async function validateArchive(archive, source) {
     if (parts[0]==='versions' && parts[2]==='assets' && (parts.length!==4 || !archive.versions.find(v=>v.id===parts[1]).assets.some(a=>a.id===parts[3]))) throw problem(400,'Invalid snapshot path.');
   }
   for (const asset of archive.assets) {
+    if (isLinkAsset(asset)) continue;
     if (!source.has(`assets/${asset.id}`)) throw problem(400,'Asset file missing.');
     const type=detectMedia(await source.head(`assets/${asset.id}`)); if (!type || type.mime!==asset.mime || type.kind!==asset.kind) throw problem(400,'Asset content does not match its type.');
   }
@@ -260,7 +272,7 @@ async function importArchive(archive, source) {
         await saveAndClose(db); committedVideoIds=[...videoIds.values()];
       } catch(err) {db.close(); throw err;}
       data.projects.push(project);
-      data.assets.push(...archive.assets.map(a=>({id:a.id,projectId,name:a.name,kind:a.kind,mime:a.mime,size:Number(a.size)||0,sourceUrl:null,createdAt:timestamp,...(stockCredit(a.stock) ? {stock:stockCredit(a.stock)} : {}),...(siteOrigin(a.site) ? {site:siteOrigin(a.site)} : {}),...(footageOrigin(a.source) ? {source:footageOrigin(a.source)} : {})})));
+      data.assets.push(...archive.assets.map(a=>isLinkAsset(a) ? {id:a.id,projectId,name:a.name,kind:a.kind,mime:'text/uri-list',size:0,sourceUrl:linkedVideo(a).url,createdAt:timestamp,youtube:linkedVideo(a)} : ({id:a.id,projectId,name:a.name,kind:a.kind,mime:a.mime,size:Number(a.size)||0,sourceUrl:null,createdAt:timestamp,...(stockCredit(a.stock) ? {stock:stockCredit(a.stock)} : {}),...(siteOrigin(a.site) ? {site:siteOrigin(a.site)} : {}),...(footageOrigin(a.source) ? {source:footageOrigin(a.source)} : {})})));
       data.versions.push(...archive.versions.map(v=>({...(Number.isInteger(v.number) && v.number > 0 ? {number:v.number} : {}),id:versionIds.get(v.id),projectId,parentId:v.parentId ? versionIds.get(v.parentId):null,prompt:v.prompt,instruction:typeof v.instruction==='string' ? v.instruction.slice(0,100000):'',settings:v.settings && typeof v.settings==='object' && !Array.isArray(v.settings) ? v.settings : {},videoId:v.videoId ? videoIds.get(v.id):null,assets:v.assets.map(a=>({id:a.id,name:a.name,mime:a.mime,kind:a.kind,size:Number(a.size)||0})),createdAt:originalDate(v.createdAt,timestamp)})));
       return project;
     });

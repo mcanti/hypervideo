@@ -36,6 +36,33 @@ describe('project studio', () => {
     expect(await screen.findByText('produs.png')).toBeInTheDocument();
     expect(screen.getByText('Versiuni proiect')).toBeInTheDocument();
   });
+  it('sets up the summary of a YouTube link before adding it, and downloads other links', async () => {
+    const youtube = { id:'yt-1', name:'Interviu', kind:'youtube', url:'https://www.youtube.com/watch?v=PmkWP0muTqI', youtube:{url:'https://www.youtube.com/watch?v=PmkWP0muTqI',author:'Autor',rights:true,narration:false,duration:45,from:'1:00',to:'',frames:40} };
+    const project = { id:'yt-project', name:'Video', brief:'', assets:[youtube], versions:[] };
+    const fetcher = vi.fn(async url => ({ok:true,json:async()=>url === '/api/projects' ? [project] : url.startsWith('/api/video/source-info') ? {title:'Alt video',author:'Cineva'} : project}));
+    vi.stubGlobal('fetch', fetcher);
+    render(<I18nProvider><Studio /></I18nProvider>);
+    fireEvent.click(await screen.findByRole('button', {name:/Video/}));
+    fireEvent.click(await screen.findByRole('tab', {name:/Materiale/}));
+    expect(await screen.findByText('45 s · fără narațiune · intervalul 1:00–final · 40 cadre')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name:'Setări sumar Interviu'}));
+    expect(screen.getByRole('dialog', {name:'Setările video-sumarului'})).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', {name:'Renunță'}));
+    const field = screen.getByRole('textbox', {name:'Link material'});
+    fireEvent.change(field, {target:{value:'https://youtu.be/dQw4w9WgXcQ'}});
+    fireEvent.click(screen.getByRole('button', {name:'Importă'}));
+    expect(await screen.findByText('Alt video')).toBeInTheDocument();
+    expect(fetcher.mock.calls.some(([url])=>url.includes('/assets/'))).toBe(false);
+    expect(screen.getByRole('checkbox', {name:/Am dreptul/})).toBeChecked();
+    fireEvent.click(screen.getByRole('button', {name:'Adaugă în materiale'}));
+    await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    const [, options] = fetcher.mock.calls.find(([url])=>url === '/api/projects/yt-project/assets/youtube');
+    expect(JSON.parse(options.body).url).toBe('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
+    expect(field).toHaveValue('');
+    fireEvent.change(field, {target:{value:'https://example.com/poza.png'}});
+    fireEvent.click(screen.getByRole('button', {name:'Importă'}));
+    await waitFor(()=>expect(fetcher.mock.calls.some(([url])=>url === '/api/projects/yt-project/assets/import')).toBe(true));
+  });
   it('uploads every dropped file and reports the ones that fail', async () => {
     const project = { id:'drop-project', name:'Depozit', brief:'', assets:[], versions:[] };
     const fetcher = vi.fn(async url => url.includes('name=rau.txt') ? {ok:false,json:async()=>({error:'Unsupported or invalid media file'})} : {ok:true,json:async()=>url === '/api/projects' ? [project] : project});

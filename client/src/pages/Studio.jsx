@@ -5,6 +5,8 @@ import SettingsDialog from '../components/SettingsDialog.jsx';
 import NewProjectDialog from '../components/NewProjectDialog.jsx';
 import FileDropZone from '../components/FileDropZone.jsx';
 import StockBrowser, { orientationFor } from '../components/StockBrowser.jsx';
+import YouTubeDialog from '../components/YouTubeDialog.jsx';
+import { youtubeLink, describeSource } from '../sourceVideo.js';
 import Generator from './Generator.jsx';
 import styles from './Studio.module.css';
 import { flushDraft } from './projectDraft.js';
@@ -30,6 +32,8 @@ export default function Studio() {
   const [snapshotting, setSnapshotting] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [url, setUrl] = useState('');
+  // `{url}` while a YouTube video is being added, `{asset}` while its choices are changed.
+  const [video, setVideo] = useState(null);
   const [uploadStatus, setUploadStatus] = useState('');
   const [stockOpen, setStockOpen] = useState(false);
   const [creditsCopied, setCreditsCopied] = useState(false);
@@ -47,7 +51,7 @@ export default function Studio() {
     try {
       if (activeProject.current) await flushDraft(activeProject.current);
       const next = await request(`/api/projects/${id}`);
-      if (sequence === navigation.current) { setError(''); activeProject.current = id; setProject(next); }
+      if (sequence === navigation.current) { setError(''); setVideo(null); activeProject.current = id; setProject(next); }
     } finally { if (sequence === navigation.current) setNavigating(false); }
   }, []);
   const refreshProject = useCallback(async () => {
@@ -84,6 +88,9 @@ export default function Studio() {
   }
   async function importUrl(event) {
     event.preventDefault(); if (!url.trim()) return;
+    // A YouTube video is not downloaded now: first the summary is set up.
+    const link = youtubeLink(url.trim());
+    if (link) { setError(''); setVideo({ url: link.url }); return; }
     try { setBusy(true); setError(''); await request(`/api/projects/${project.id}/assets/import`, json('POST', { url: url.trim() })); setUrl(''); await refreshProject(); }
     catch (e) { setError(e.message); } finally { setBusy(false); }
   }
@@ -144,9 +151,9 @@ export default function Studio() {
   }
   const assetsPanel = project && <FileDropZone className={styles.assets} onFiles={uploadFiles} accept="image/*,video/*,audio/*" disabled={busy} status={uploadStatus} hint="sau apasă pentru a alege · imagini, video, audio · maximum 100 MB pe fișier" header={<div className={styles.assetsHeading}><h2>Materiale <span>{project.assets.length}</span></h2></div>}>
     <button type="button" className={styles.stockButton} onClick={()=>setStockOpen(true)}><Search size={15}/> Caută video, imagini și audio gratuite</button>
-    <p>Scrie @ în brief pentru a referenția un material.</p>
-    <form onSubmit={importUrl} className={styles.importRow}><Link size={15}/><input value={url} onChange={e=>setUrl(e.target.value)} placeholder="Link direct către un material" aria-label="Link material"/><button disabled={busy || !url.trim()}>Importă</button></form>
-    {project.assets.length > 0 ? <ul className={styles.assetList}>{project.assets.map(asset=><li className={styles.asset} key={asset.id}>{asset.kind === 'image' ? <img src={asset.url} alt="" /> : asset.kind === 'video' ? <video src={`${asset.url}#t=0.1`} muted preload="metadata" /> : <span>AUD</span>}<div className={styles.assetName}><strong title={asset.name}>{asset.name}</strong>{asset.stock && <a href={asset.stock.pageUrl || undefined} target="_blank" rel="noreferrer">{asset.stock.provider === 'Pexels' ? 'Pexels' : asset.stock.license} · {asset.stock.author}</a>}{asset.site && <a href={asset.site.pageUrl} target="_blank" rel="noreferrer">De pe site · {asset.site.host}</a>}{asset.source && <a href={asset.source.url ? `${asset.source.url}&t=${Math.floor(asset.source.start)}s` : undefined} target="_blank" rel="noreferrer" title={asset.source.idea}>Din „{asset.source.title}” · {Math.floor(asset.source.start / 60)}:{String(Math.floor(asset.source.start % 60)).padStart(2, '0')}</a>}</div><a href={asset.url} target="_blank" rel="noreferrer">Deschide</a><button type="button" onClick={()=>renameAsset(asset)} aria-label={`Redenumește ${asset.name}`}>✎</button><button type="button" onClick={()=>removeAsset(asset)} aria-label={`Elimină ${asset.name}`}>×</button></li>)}</ul> : <p>Niciun material încă.</p>}
+    <p>Scrie @ în brief pentru a referenția un material. Pentru un video-sumar, adaugă aici linkul YouTube și menționează-l în brief.</p>
+    <form onSubmit={importUrl} className={styles.importRow}><Link size={15}/><input value={url} onChange={e=>setUrl(e.target.value)} placeholder="Link YouTube sau link direct către un material" aria-label="Link material"/><button disabled={busy || !url.trim()}>Importă</button></form>
+    {project.assets.length > 0 ? <ul className={styles.assetList}>{project.assets.map(asset=><li className={styles.asset} key={asset.id}>{asset.kind === 'image' ? <img src={asset.url} alt="" /> : asset.kind === 'video' ? <video src={`${asset.url}#t=0.1`} muted preload="metadata" /> : <span>{asset.kind === 'youtube' ? 'YT' : 'AUD'}</span>}<div className={styles.assetName}><strong title={asset.name}>{asset.name}</strong>{asset.youtube && <small title={describeSource(asset.youtube)}>{describeSource(asset.youtube)}</small>}{asset.stock && <a href={asset.stock.pageUrl || undefined} target="_blank" rel="noreferrer">{asset.stock.provider === 'Pexels' ? 'Pexels' : asset.stock.license} · {asset.stock.author}</a>}{asset.site && <a href={asset.site.pageUrl} target="_blank" rel="noreferrer">De pe site · {asset.site.host}</a>}{asset.source && <a href={asset.source.url ? `${asset.source.url}&t=${Math.floor(asset.source.start)}s` : undefined} target="_blank" rel="noreferrer" title={asset.source.idea}>Din „{asset.source.title}” · {Math.floor(asset.source.start / 60)}:{String(Math.floor(asset.source.start % 60)).padStart(2, '0')}</a>}</div>{asset.youtube && <button type="button" onClick={()=>setVideo({ asset })} aria-label={`Setări sumar ${asset.name}`} title="Setările video-sumarului"><Settings size={14}/></button>}<a href={asset.url} target="_blank" rel="noreferrer">Deschide</a><button type="button" onClick={()=>renameAsset(asset)} aria-label={`Redenumește ${asset.name}`}>✎</button><button type="button" onClick={()=>removeAsset(asset)} aria-label={`Elimină ${asset.name}`}>×</button></li>)}</ul> : <p>Niciun material încă.</p>}
     {credits.length > 0 && <button type="button" className={styles.creditsButton} onClick={copyCredits}>{creditsCopied ? <Check size={14}/> : <Copy size={14}/>} {creditsCopied ? 'Credite copiate' : `Copiază creditele (${credits.length})`}</button>}
   </FileDropZone>;
   return <div className={styles.shell}>
@@ -183,6 +190,8 @@ export default function Studio() {
     </div>
     {stockOpen && project && <StockBrowser key={project.id} projectId={project.id} assets={project.assets} language={lang}
       defaultOrientation={orientationFor(project.settings?.width, project.settings?.height)} onAdded={refreshProject} onClose={()=>setStockOpen(false)}/>}
+    {video && project && <YouTubeDialog projectId={project.id} url={video.url} asset={video.asset}
+      onSaved={async () => { setVideo(null); setUrl(''); await refreshProject().catch(e => setError(e.message)); }} onClose={()=>setVideo(null)}/>}
     {creating && <NewProjectDialog onCreate={createProject} onClose={()=>setCreating(false)}/>}
     {settingsOpen && <SettingsDialog onClose={()=>setSettingsOpen(false)} onSaved={()=>{ setSettingsRevision(value=>value+1); setSettingsOpen(false); }}/>}
   </div>;

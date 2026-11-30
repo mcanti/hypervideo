@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { studioRead, studioWrite, projectDir, assetFile, now } from './studio-store.js';
+import { isLinkAsset, studioRead, studioWrite, projectDir, assetFile, now } from './studio-store.js';
 import { getDb, saveAndClose } from './video-db.js';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -37,11 +37,15 @@ export async function createPipelineVersion({ projectId, videoId, prompt, settin
       if (assets.some(a => a.id === id)) continue;
       const asset = data.assets.find(a => a.id === id && a.projectId === projectId);
       if (!asset) throw problem(400, 'Referenced asset not found');
-      assets.push({id: asset.id, name: asset.name, mime: asset.mime, kind: asset.kind, size: asset.size});
+      // A linked video has no file to keep; only the mention refers to it.
+      if (!isLinkAsset(asset)) assets.push({id: asset.id, name: asset.name, mime: asset.mime, kind: asset.kind, size: asset.size});
     }
     // Every explicit mention must resolve to a snapshot asset, even if the client forgot an ID.
+    const isLink = id => data.assets.some(a => a.id === id && a.projectId === projectId && isLinkAsset(a))
+      // The parent's brief was checked when it was made; its link may have been removed since.
+      || !!parent?.prompt.includes(`](${id})`);
     for (const match of `${prompt}\n${instruction}`.matchAll(/@\[[^\]]*\]\(([0-9a-f-]+)\)/gi)) {
-      if (!assets.some(a => a.id === match[1])) throw problem(400, 'A referenced asset is missing from the project');
+      if (!assets.some(a => a.id === match[1]) && !isLink(match[1])) throw problem(400, 'A referenced asset is missing from the project');
     }
     const id = randomUUID();
     const dir = path.join(projectDir(projectId), 'versions', id, 'assets');
@@ -71,6 +75,7 @@ export async function reviseVersion(version, { prompt, instruction, settings, as
       if (assets.some(a => a.id === id)) continue;
       const asset = data.assets.find(a => a.id === id && a.projectId === version.projectId);
       if (!asset) throw problem(400, 'Referenced asset not found');
+      if (isLinkAsset(asset)) continue;
       await fs.mkdir(dir, {recursive:true});
       await fs.copyFile(assetFile(version.projectId, id), path.join(dir, id));
       assets.push({id: asset.id, name: asset.name, mime: asset.mime, kind: asset.kind, size: asset.size});

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { studioWrite, projectDir, assetFile, now } from './studio-store.js';
+import { isLinkAsset, studioWrite, projectDir, assetFile, now } from './studio-store.js';
 import { getDb, saveAndClose } from './video-db.js';
 
 function findVideo(db, id) {
@@ -23,7 +23,7 @@ export async function duplicateProject(projectId, name = '') {
     const videoIds = new Map(versions.filter(v=>v.videoId).map(v=>[v.videoId,randomUUID()]));
     const db = await getDb();
     try {
-      for (const asset of assets) {
+      for (const asset of assets.filter(item => !isLinkAsset(item))) {
         const dest = assetFile(id,asset.id); await fs.mkdir(path.dirname(dest),{recursive:true});
         await fs.copyFile(assetFile(projectId,asset.id),dest);
       }

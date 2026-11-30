@@ -12,7 +12,8 @@ import CompareVersions from '../components/CompareVersions.jsx';
 import SceneEditor from '../components/SceneEditor.jsx';
 import MentionTextarea from '../components/MentionTextarea.jsx';
 import SourceVideoBox from '../components/SourceVideoBox.jsx';
-import { sourceOf } from '../sourceVideo.js';
+import YouTubeDialog from '../components/YouTubeDialog.jsx';
+import { sourceOf, looseLinkOf } from '../sourceVideo.js';
 import PreviewStage from '../components/PreviewStage.jsx';
 import VersionList, { versionKind, versionNumber } from '../components/VersionList.jsx';
 import Modal from '../components/Modal.jsx';
@@ -64,6 +65,8 @@ export default function Generator({ project = null, projectTitle = null, project
   const [storyboard, setStoryboard] = useState([]);
   const [storyboarding, setStoryboarding] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // `{url, found}` to add a video written in the brief, `{asset}` to change one.
+  const [youtubeDialog, setYoutubeDialog] = useState(null);
 
   /* ---- Current video ---- */
   const [videoId, setVideoId] = useState(initial.base?.videoId || null);
@@ -226,19 +229,34 @@ export default function Generator({ project = null, projectTitle = null, project
     finally { setPending(false); }
   };
 
-  // A video link in the brief, or a clip to summarise, turns the generation into a recap.
+  // A mentioned YouTube material, or a clip to summarise, turns the generation into a recap.
   const source = project ? sourceOf(prompt, project.assets) : null;
-  const rightsMissing = !!source && form.sourceRightsFor !== source.key;
+  // A bare link would give an invented summary: it has to be a material first.
+  const looseLink = project && !source ? looseLinkOf(prompt) : null;
+  const rightsMissing = !!source && (source.link ? source.link.youtube.rights !== true : form.sourceDeclinedFor === source.key);
+  const blocked = rightsMissing || !!looseLink;
+
+  // The link written in the brief becomes a mention of the new material.
+  const handleVideoSaved = async asset => {
+    const added = youtubeDialog;
+    setYoutubeDialog(null);
+    await onProjectRefresh();
+    // A function, so a "$" in the video's title stays as it is.
+    if (added?.found) setForm(current => ({ ...current, brief: current.brief.replace(added.found, () => `@[${asset.name.replace(/[[\]]/g, '')}](${asset.id})`) }));
+  };
 
   const handleGenerate = () => {
     const text = prompt.trim();
-    if (!text || rightsMissing) return;
+    if (!text || blocked) return;
     // The version stores these options, so its brief and settings can be reopened.
     const options = { quality: 'draft', audience, creativeStyle, creativeGoal, duration: Number(duration) || 10, width, height, useAudio, voiceName,
       useWebsite: form.useWebsite, threeD: form.threeD, brandColor: form.brandColor, brandFont: form.brandFont, brandColors: [form.brandColor], brandFonts: [form.brandFont] };
     if (project) { options.projectId = project.id; options.assetIds = assetIdsIn(text); }
-    if (source) {
-      Object.assign(options, { sourceRights: true, sourceRightsFor: source.key, summaryNarration: form.summaryNarration,
+    if (source?.link) {
+      // The server reads the choices from the material; these keep the version's settings in step.
+      Object.assign(options, { duration: source.link.youtube.duration, useAudio: source.link.youtube.narration });
+    } else if (source) {
+      Object.assign(options, { sourceRights: true, summaryNarration: form.summaryNarration,
         summaryDuration: Number(form.summaryDuration) || 60, duration: Math.max(30, Number(form.summaryDuration) || 60), useAudio: form.summaryNarration,
         sourceFrom: form.sourceFrom.trim(), sourceTo: form.sourceTo.trim(), sourceFrames: form.sourceFrames });
     }
@@ -296,7 +314,9 @@ export default function Generator({ project = null, projectTitle = null, project
       className={styles.promptTextarea}
     />
     {project && <span className={styles.helpText}>{lang === 'ro' ? 'Scrie @ pentru a insera un material din proiect.' : 'Type @ to insert a project asset.'}</span>}
-    {source && <SourceVideoBox source={source} form={form} onChange={change} />}
+    {source && <SourceVideoBox source={source} form={form} onChange={change} onEdit={() => setYoutubeDialog({ asset: source.link })} />}
+    {looseLink && <div className={styles.suggestion} role="status"><span className={styles.helpText}>Ca să faci un sumar, linkul YouTube trebuie să fie în „Materiale”.</span>
+      <div><button type="button" className={styles.assistButton} onClick={() => setYoutubeDialog(looseLink)}>Adaugă în materiale</button></div></div>}
     <div className={styles.assistRow}>
       <button type="button" className={styles.assistButton} onClick={handleAssist} disabled={!prompt.trim() || assisting}><Sparkles size={15} /> {assisting ? (lang === 'ro' ? 'Se pregătește…' : 'Creating…') : (lang === 'ro' ? 'Îmbunătățește cu AI' : 'Improve with AI')}</button>
       <button type="button" className={styles.assistButton} onClick={handleStoryboard} disabled={!prompt.trim() || storyboarding}><Monitor size={15} /> {storyboarding ? 'Se pregătește storyboard-ul…' : 'Propune storyboard'}</button>
@@ -356,8 +376,8 @@ export default function Generator({ project = null, projectTitle = null, project
           {/* Panels stay mounted so unsaved edits survive switching tabs. */}
           {tabs.map(([name]) => <div className={styles.tabPanel} key={name} id={`panel-${name}`} role="tabpanel" aria-labelledby={`tab-${name}`} hidden={tab !== name}>{panels[name]}</div>)}
           {(tab === 'brief' || tab === 'narration') && <div className={styles.tabFooter}>
-            {rightsMissing && !isBusy && <p className={styles.helpText}>Pentru video-sumar, bifează în tab-ul „Brief” că ai dreptul să folosești secvențe din video.</p>}
-            <button type="button" onClick={handleGenerate} disabled={isBusy || !prompt.trim() || rightsMissing} className={styles.btnGenerate}>
+            {rightsMissing && !isBusy && <p className={styles.helpText}>Pentru video-sumar, bifează {source.link ? 'în „Setări video”' : 'în tab-ul „Brief”'} că ai dreptul să folosești secvențe din video.</p>}
+            <button type="button" onClick={handleGenerate} disabled={isBusy || !prompt.trim() || blocked} className={styles.btnGenerate}>
               {isBusy ? <><Loader size={18} className={styles.btnSpin} /> {t(mode === 'rendering' ? 'form.rendering' : 'form.generating')}</> : <><Sparkles size={18} /> {videoId ? t('actions.generate_new') : t('form.generate')}</>}
             </button>
           </div>}
@@ -366,6 +386,8 @@ export default function Generator({ project = null, projectTitle = null, project
         <PreviewStage videoId={videoId} mode={mode} status={status} error={error} formSize={{ width, height }} settingsRevision={settingsRevision}
           startingRender={startingRender} onRender={handleRender} onEditScene={sceneId => setEditor({ sceneId })} onError={setError} />
       </div>
+
+      {youtubeDialog && <YouTubeDialog projectId={project.id} url={youtubeDialog.url} asset={youtubeDialog.asset} onSaved={handleVideoSaved} onClose={() => setYoutubeDialog(null)} />}
 
       {debugOpen && (
         <aside className={styles.debugPanel} aria-label={t('debug.panel_title')}>

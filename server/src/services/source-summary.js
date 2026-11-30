@@ -17,7 +17,6 @@ import { insertIntoRoot } from './composition-html.js';
 import { studioRead, studioRoot } from './studio-store.js';
 import { mediaPath } from './version-pipeline.js';
 
-export const FRAME_LIMITS = [40, 70, 100];
 const MIN_PART = 10;
 const problem = (status, message) => Object.assign(new Error(message), { status, expose: true });
 const round = value => Math.round(value * 10) / 10;

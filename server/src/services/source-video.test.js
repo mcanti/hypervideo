@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { findVideoLink, findVideoAsset, parseTime, clock, usableMoments, analyzeVideo } from './source-video.js';
+import { findVideoLink, findVideoAsset, findLinkAsset, withoutVideoLinks, analysisChoices, parseTime, clock, usableMoments, analyzeVideo } from './source-video.js';
+import { sourceSettings } from './youtube-assets.js';
 
 afterEach(() => { vi.unstubAllGlobals(); delete process.env.GEMINI_API_KEY; });
 
@@ -20,6 +21,26 @@ describe('which video a brief is about', () => {
     expect(findVideoAsset('Pune @[clip](aaaa-1) pe fundal', assets)).toBeNull();
     expect(findVideoAsset('Fă un sumar cu @[poza](bbbb-2)', assets)).toBeNull();
     expect(findVideoAsset('Fă un sumar', assets)).toBeNull();
+  });
+});
+
+describe('YouTube materials', () => {
+  const assets = [{ id: 'aaaa-1', kind: 'youtube' }, { id: 'bbbb-2', kind: 'youtube' }, { id: 'cccc-3', kind: 'video' }];
+  it('summarises the first one the brief mentions, whatever words are used', () => {
+    expect(findLinkAsset('Prezintă @[b](bbbb-2) și apoi @[a](aaaa-1)', assets)).toBe(assets[1]);
+    expect(findLinkAsset('sumar al @[c](cccc-3)', assets)).toBeNull();
+    expect(findLinkAsset('fără mențiuni', assets)).toBeNull();
+  });
+  it('removes web addresses from a brief', () => {
+    expect(withoutVideoLinks('vezi https://youtu.be/PmkWP0muTqI?si=1 și (https://www.youtube.com/watch?v=PmkWP0muTqI)', 'X')).toBe('vezi X și (X)');
+  });
+  it('saves only usable choices', () => {
+    expect(sourceSettings({ rights: true })).toEqual({ rights: true, narration: true, duration: 60, from: '', to: '', frames: 100 });
+    expect(sourceSettings({ rights: 'true', narration: false, duration: 999, from: ' 1:00 ', to: '2:00', frames: 40, extra: 1 })).toEqual({ rights: false, narration: false, duration: 120, from: '1:00', to: '2:00', frames: 40 });
+    expect(sourceSettings(undefined)).toMatchObject({ rights: false, duration: 60 });
+    expect(() => sourceSettings({ from: '2:00', to: '1:00' })).toThrow(/Interval invalid/);
+    expect(analysisChoices({ from: '1:00:00', frames: '70' })).toEqual({ range: { start: 3600, end: null }, maxFrames: 70 });
+    expect(analysisChoices()).toEqual({ range: null, maxFrames: 100 });
   });
 });
 

@@ -51,8 +51,8 @@
 .asset img, .asset video { width:48px; height:48px; flex-shrink:0; object-fit:cover; border-radius:6px; background:#edeaf9; }
 .asset span { display:grid; place-items:center; width:48px; height:48px; flex-shrink:0; border-radius:6px; background:#f0edff; color:#7762d8; font-size:10px; font-weight:700; }
 .assetName { flex:1; display:flex; flex-direction:column; gap:2px; min-width:0; }
-.assetName strong, .assetName a { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
-.assetName a { font-size:11px; }
+.assetName strong, .assetName a, .assetName small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; }
+.assetName a, .assetName small { font-size:11px; }
 .stockButton, .creditsButton { display:flex; align-items:center; justify-content:center; gap:7px; padding:9px 12px; border:1px solid #d9d2fb; border-radius:10px; background:#f4f1ff; color:#5946c3; font:inherit; font-size:12px; font-weight:600; cursor:pointer; }
 .asset a { color:#777d91; }
 .asset button { border:0; padding:2px 5px; background:none; color:#8c8f9d; cursor:pointer; }

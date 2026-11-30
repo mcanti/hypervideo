@@ -13,10 +13,17 @@ const MAX_TRANSCRIPT = 200_000;
 export const CLIP_MIN = 2, CLIP_MAX = 8, REUSE_SECONDS = 60, REUSE_SHARE = 0.25;
 const RETRY_STATUS = new Set([429, 500, 502, 503]);
 const problem = (status, message) => Object.assign(new Error(message), { status, expose: true });
+// How many frames the AI may be given.
+export const FRAME_LIMITS = [40, 70, 100];
 
 /* ---- Which video the brief is about ---- */
 const YOUTUBE = /https?:\/\/(?:(?:www\.|m\.|music\.)?youtube\.com\/(?:watch\?(?:[^\s#]*?&)?v=|shorts\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])[^\s)\]"'<>]*/i;
 const SUMMARY_WORDS = /\b(sumar|sumariz\w*|rezumat|rezum[aă]\w*|recap\w*|summar(?:y|ise|ize)\w*)(?![\p{L}])/iu;
+const MENTION = /@\[[^\]]*\]\(([0-9a-f-]+)\)/gi;
+const mentionedIds = text => [...String(text || '').matchAll(MENTION)].map(match => match[1]);
+export const asksForSummary = text => SUMMARY_WORDS.test(String(text || ''));
+/** The text with any YouTube address replaced, so it never reaches the composition. */
+export const withoutVideoLinks = (text, replacement) => String(text).replace(new RegExp(YOUTUBE.source, 'gi'), replacement);
 
 /** The first YouTube video linked in a text, with its address in canonical form. */
 export function findVideoLink(text) {
@@ -24,10 +31,19 @@ export function findVideoLink(text) {
   return match ? { found: match[0], id: match[1], url: `https://www.youtube.com/watch?v=${match[1]}` } : null;
 }
 
+/** The first YouTube material the brief mentions; mentioning one asks for its summary. */
+export function findLinkAsset(text, assets) {
+  for (const id of mentionedIds(text)) {
+    const asset = assets.find(item => item.id === id && item.kind === 'youtube');
+    if (asset) return asset;
+  }
+  return null;
+}
+
 /** An uploaded clip is a source only when the brief asks for a summary of it. */
 export function findVideoAsset(text, assets) {
-  if (!SUMMARY_WORDS.test(String(text || ''))) return null;
-  const mentioned = [...String(text).matchAll(/@\[[^\]]*\]\(([0-9a-f-]+)\)/gi)].map(match => match[1]);
+  if (!asksForSummary(text)) return null;
+  const mentioned = mentionedIds(text);
   return assets.find(asset => asset.kind === 'video' && mentioned.includes(asset.id)) || null;
 }
 
@@ -43,6 +59,14 @@ export const clock = seconds => {
   const total = Math.floor(seconds), hours = Math.floor(total / 3600);
   return `${hours ? `${hours}:` : ''}${String(Math.floor(total / 60) % 60).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 };
+/** The part of the source to analyse (`mm:ss`, either end optional) and the frame limit. */
+export function analysisChoices({ from, to, frames } = {}) {
+  const [first, last] = [from, to].map(value => typeof value === 'string' ? value.trim() : '');
+  const start = first ? parseTime(first) : 0, end = last ? parseTime(last) : null;
+  if (start === null || (last && end === null) || (end !== null && end <= start)) throw problem(400, 'Interval invalid. Scrie timpii ca mm:ss, cu sfârșitul după început.');
+  return { range: first || last ? { start, end } : null, maxFrames: FRAME_LIMITS.includes(Number(frames)) ? Number(frames) : FRAME_LIMITS.at(-1) };
+}
+
 const text = (value, max) => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
 const round = value => Math.round(value * 10) / 10;
 
