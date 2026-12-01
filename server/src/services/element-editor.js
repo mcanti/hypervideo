@@ -8,6 +8,7 @@ import { repairComposition, sceneElements } from './composition-repair.js';
 import { decodeEntities, encodeEntities, retimeScenes } from './scene-editor.js';
 import { ANIMATIONS } from './timeline-scripts.js';
 import { usesThree } from './three-skills.js';
+import { elementMarkup } from './element-templates.js';
 
 const fail = (status, message) => Object.assign(new Error(message), { status, expose: true });
 const round = value => Math.round(value * 1000) / 1000;
@@ -15,6 +16,8 @@ const MAX_OPS = 500, MAX_CODE = 200_000, MAX_DOCUMENT = 600_000;
 const HIDDEN_TAGS = new Set(['script', 'style', 'link', 'meta', 'br', 'source', 'track', 'template', 'audio']);
 const EDIT_ID = /^[a-z][a-z0-9-]{0,40}$/;
 const NEW_ID = /^n[a-z0-9]{3,20}$/;
+// Elements that may hold other elements without the browser rearranging them.
+const CONTAINERS = new Set(['div', 'section', 'article', 'header', 'footer', 'main', 'aside', 'nav', 'figure', 'ul', 'ol', 'li', 'blockquote']);
 
 /** Web-safe families, and Google families with the weights they offer. */
 export const FONTS = {
@@ -36,9 +39,13 @@ const STYLE_RULES = {
   opacity: exact(String.raw`0|1|0?\.\d{1,3}`), 'border-radius': exact(LENGTH),
   border: exact(String.raw`none|${LENGTH} (?:solid|dashed|dotted) ${COLOR}`),
   'box-shadow': exact(String.raw`none|${LENGTH}(?: ${LENGTH}){1,3} ${COLOR}`),
-  width: exact(`${LENGTH}|auto`), height: exact(`${LENGTH}|auto`), left: exact(LENGTH), top: exact(LENGTH),
+  width: exact(`${LENGTH}|auto`), height: exact(`${LENGTH}|auto`),
+  left: exact(`${LENGTH}|auto`), top: exact(`${LENGTH}|auto`), right: exact(`${LENGTH}|auto`), bottom: exact(`${LENGTH}|auto`),
+  // Set together with a new size or place, so the layout around does not override it.
+  margin: exact(LENGTH), 'box-sizing': exact('border-box'), 'max-width': exact(`${LENGTH}|none`), 'max-height': exact(`${LENGTH}|none`),
+  'flex-shrink': exact('[01]'), display: exact('block|inline-block'),
   translate: exact(`${LENGTH} ${LENGTH}`), scale: exact(String.raw`\d{1,2}(?:\.\d{1,3})?`), rotate: exact(String.raw`-?\d{1,3}(?:\.\d{1,3})?deg`),
-  'z-index': exact(String.raw`-?\d{1,4}`), 'object-fit': exact('contain|cover|fill'), position: exact('relative'),
+  'z-index': exact(String.raw`-?\d{1,4}`), 'object-fit': exact('contain|cover|fill'), position: exact('static|relative|absolute'),
 };
 
 /** `a: b; c: url(x;y)` as ordered [property, value] pairs. */
@@ -60,6 +67,7 @@ function restyle(tag, current, changes) {
   let declarations = parseStyle(decodeEntities(current || ''));
   for (const [property, value] of Object.entries(changes)) {
     const replaced = property === 'background' ? [property, 'background-color', 'background-image'] : [property];
+    if (property === 'margin') replaced.push('margin-top', 'margin-right', 'margin-bottom', 'margin-left');
     declarations = declarations.filter(([name]) => !replaced.includes(name));
     if (value !== null) declarations.push([property, value]);
   }
@@ -119,9 +127,12 @@ export function describeElements(html) {
     const runs = textRuns(html, texts, element);
     const kind = isScene ? 'scene' : kindOf(element, runs);
     const src = element.attrs.src && !element.attrs.src.startsWith('data:') ? element.attrs.src : '';
-    const name = runs.map(run => run.value).join(' ') || src.split('/').pop() || decodeEntities(element.attrs.class || '').split(/\s+/)[0] || element.tag;
+    const given = decodeEntities(element.attrs['data-edit-name'] || '');
+    const name = runs.map(run => run.value).join(' ') || given || src.split('/').pop() || decodeEntities(element.attrs.class || '').split(/\s+/)[0] || element.tag;
     const item = {
-      id: element.attrs['data-edit-id'], tag: element.tag, kind, label: isScene ? 'Fundalul scenei' : name.slice(0, 50),
+      id: element.attrs['data-edit-id'], tag: element.tag, kind, label: isScene ? 'Fundalul scenei' : name.slice(0, 50), name: given,
+      // Footage must stay a child of the stage, so it cannot change places in the tree.
+      container: CONTAINERS.has(element.tag), movable: !isScene && element.tag !== 'video',
       parentId: isScene ? null : hoisted ? scene.attrs['data-edit-id'] : element.parent.attrs['data-edit-id'],
       depth: isScene ? 0 : hoisted ? 1 : ancestors(element).indexOf(scene) + 1,
       texts: runs.map((run, index) => ({ index, value: run.value })), src,
@@ -239,30 +250,48 @@ const OPERATIONS = {
     return splice(html, [{ start: element.end, end: element.end, text: `\n${copy}` }]);
   },
 
-  add(html, { sceneId, newId, kind, shape, assetId }, context) {
-    const { scene, editable, elements } = sceneById(html, sceneId);
+  add(html, { sceneId, newId, kind, shape, assetId, color, emoji }, context) {
+    const { scene, editable, elements, root } = sceneById(html, sceneId);
     claimId(editable, newId);
-    const place = (left, top, width, height, more) => `position:absolute;left:${left}%;top:${top}%;width:${width}%;${height ? `height:${height}%;` : ''}z-index:30;${more}`;
+    const width = Number(root.attrs['data-width']) || 1280, height = Number(root.attrs['data-height']) || 720;
+    const place = (share, more) => `position:absolute;left:${Math.round(width * (1 - share) / 2)}px;top:${Math.round(height * (1 - share) / 2)}px;width:${Math.round(width * share)}px;height:${Math.round(height * share)}px;z-index:30;${more}`;
     const inside = markup => splice(html, [{ start: scene.closeStart, end: scene.closeStart, text: `${markup}\n` }]);
-    if (kind === 'text') {
-      return inside(`<div data-edit-id="${newId}" style="${place(10, 42, 80, 0, "margin:0;text-align:center;font-family:'Arial', sans-serif;font-size:48px;font-weight:700;line-height:1.2;color:#ffffff;")}">Text nou</div>`);
-    }
-    if (kind === 'shape') {
-      const radius = shape === 'circle' ? '50%' : '16px';
-      const box = shape === 'circle' ? 'width:20%;aspect-ratio:1;' : 'width:30%;height:30%;';
-      return inside(`<div data-edit-id="${newId}" style="position:absolute;left:35%;top:35%;${box}z-index:29;background:#7667e8;border-radius:${radius};"></div>`);
-    }
     if (kind === 'image') {
       const asset = assetOf(context, assetId, ['image']);
-      return inside(`<img data-edit-id="${newId}" src="${attribute(context.assetSrc(asset))}" alt="" style="${place(30, 30, 40, 40, 'object-fit:contain;')}">`);
+      return inside(`<img data-edit-id="${newId}" src="${attribute(context.assetSrc(asset))}" alt="" style="${place(0.4, 'object-fit:contain;')}">`);
     }
     if (kind === 'video') {
       const asset = assetOf(context, assetId, ['video']);
       // The renderer plays a video only as a child of the stage, timed like its scene.
-      const video = `<video id="${freshId(elements, `${newId}-video`)}" data-edit-id="${newId}" data-scene="${sceneId}" src="${attribute(context.assetSrc(asset))}" muted playsinline loop data-start="${attribute(scene.attrs['data-start'])}" data-duration="${attribute(scene.attrs['data-duration'])}" data-track-index="${freeTrack(elements)}" style="${place(25, 25, 50, 50, 'object-fit:cover;')}"></video>`;
+      const video = `<video id="${freshId(elements, `${newId}-video`)}" data-edit-id="${newId}" data-scene="${sceneId}" src="${attribute(context.assetSrc(asset))}" muted playsinline loop data-start="${attribute(scene.attrs['data-start'])}" data-duration="${attribute(scene.attrs['data-duration'])}" data-track-index="${freeTrack(elements)}" style="${place(0.5, 'object-fit:cover;')}"></video>`;
       return splice(html, [{ start: scene.end, end: scene.end, text: `\n${video}` }]);
     }
-    throw fail(400, 'Tip de element necunoscut.');
+    if (color !== undefined && !(typeof color === 'string' && STYLE_RULES.color.test(color))) throw fail(400, 'Culoare invalidă.');
+    // `shape` is how earlier editors named a rectangle or a circle.
+    const markup = elementMarkup(kind === 'shape' ? (shape === 'circle' ? 'circle' : 'rect') : kind, { id: newId, width, height, color, emoji });
+    if (!markup) throw fail(400, 'Tip de element necunoscut.');
+    return inside(markup);
+  },
+
+  /** Change the place of an element in the tree: its parent and drawing order. */
+  move(html, { id, targetId, position, styles }, context) {
+    const { element, scenes, editable } = target(html, id);
+    const destination = editable.find(item => item.attrs['data-edit-id'] === targetId);
+    if (!destination) throw fail(409, 'Elementul de destinație nu mai există.');
+    if (!['inside', 'before', 'after'].includes(position)) throw fail(400, 'Mutare invalidă.');
+    if (scenes.includes(element)) throw fail(400, 'O scenă se mută pe timeline.');
+    if (element.tag === 'video' || destination.tag === 'video') throw fail(400, 'Clipurile video stau direct pe scenă și nu își schimbă locul în listă.');
+    if (isInside(destination, element)) throw fail(400, 'Un element nu poate fi mutat în el însuși.');
+    if (position === 'inside' && !CONTAINERS.has(destination.tag)) throw fail(400, 'Elementul ales nu poate conține alte elemente.');
+    const parent = position === 'inside' ? destination : destination.parent;
+    if (!scenes.some(scene => isInside(parent, scene))) throw fail(400, 'Elementele rămân într-o scenă.');
+    const markup = html.slice(element.start, element.end);
+    const without = splice(html, [{ start: element.start, end: element.end, text: '' }]);
+    const place = analyse(without).editable.find(item => item.attrs['data-edit-id'] === targetId);
+    const at = position === 'inside' ? place.closeStart : position === 'before' ? place.start : place.end;
+    const moved = splice(without, [{ start: at, end: at, text: markup }]);
+    // New coordinates, which keep the element where it was on screen.
+    return styles && Object.keys(styles).length ? OPERATIONS.setStyle(moved, { id, styles }, context) : moved;
   },
 
   setSource(html, { id, assetId }, context) {
@@ -330,7 +359,7 @@ const OPERATIONS = {
   },
 };
 const CODE = new Set(['setSceneCode', 'setDocument']);
-const STRUCTURAL = new Set(['delete', 'deleteScene', 'duplicate', 'add']);
+const STRUCTURAL = new Set(['delete', 'deleteScene', 'duplicate', 'add', 'move']);
 
 /**
  * Apply the editor's operations. `assets` are the project materials that may be

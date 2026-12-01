@@ -67,22 +67,53 @@ describe('element editing', () => {
 
   it('adds elements and materials, moves, duplicates and deletes them', async () => {
     const onSaved = await open();
-    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Imagine / video' }));
+    const pick = name => { fireEvent.click(screen.getByRole('button', { name: 'Adaugă element' })); fireEvent.click(screen.getByRole('button', { name })); };
+    expect(screen.queryByRole('group', { name: 'Elemente de adăugat' })).not.toBeInTheDocument();
+    pick('Stea');
+    expect(screen.queryByRole('group', { name: 'Elemente de adăugat' })).not.toBeInTheDocument();
+    pick('Pictogramă 🚀');
+    pick('Imagine / video');
     fireEvent.click(screen.getByRole('button', { name: 'Logo' }));
     fireEvent.click(tree().getByRole('button', { name: 'Unu' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Poziție' }));
-    fireEvent.change(screen.getByLabelText('Mutare orizontală (px)'), { target: { value: '-30' } });
+    // Without a picture to measure, coordinates cannot be typed; the arrows still move.
+    expect(screen.getByLabelText('X (de la stânga)')).toBeDisabled();
+    fireEvent.keyDown(window, { key: 'ArrowLeft', shiftKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowLeft', shiftKey: true });
+    fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.click(screen.getByRole('button', { name: 'Duplică elementul' }));
     fireEvent.click(tree().getByRole('button', { name: 'Unu' }));
     fireEvent.keyDown(window, { key: 'Delete' });
     const { ops } = await save(onSaved);
-    expect(ops.map(op => op.type)).toEqual(['add', 'add', 'setStyle', 'duplicate', 'delete']);
-    expect(ops[0]).toMatchObject({ sceneId: 'a', kind: 'text' });
-    expect(ops[1]).toMatchObject({ kind: 'image', assetId: 'm1' });
+    expect(ops.map(op => op.type)).toEqual(['add', 'add', 'add', 'setStyle', 'duplicate', 'delete']);
+    expect(ops[0]).toMatchObject({ sceneId: 'a', kind: 'star' });
+    expect(ops[1]).toMatchObject({ kind: 'emoji', emoji: '🚀' });
+    expect(ops[2]).toMatchObject({ kind: 'image', assetId: 'm1' });
     expect(ops[0].newId).toMatch(/^n[a-z0-9]{3,20}$/);
-    expect(ops[2].styles).toEqual({ translate: '-30px 0px' });
-    expect(ops[4]).toEqual({ type: 'delete', id: 'e2' });
+    // The nudges count as one step.
+    expect(ops[3]).toEqual({ type: 'setStyle', id: 'e2', styles: { translate: '-20px 1px' } });
+    expect(ops[5]).toEqual({ type: 'delete', id: 'e2' });
+  });
+
+  it('changes order and parent by dragging in the tree, or with Alt and the arrows', async () => {
+    const rows = [data.elements.a[0], item('e5', 'box', 'div', [], { label: 'Cutie', movable: true, container: true }), item('e2', 'text', 'h1', ['Unu'], { movable: true })];
+    const before = data.elements.a;
+    data.elements.a = rows;
+    try {
+      const onSaved = await open();
+      const row = name => tree().getByRole('button', { name });
+      row('Cutie').getBoundingClientRect = () => ({ top: 100, height: 20 });
+      const dataTransfer = { setData: vi.fn(), effectAllowed: '' };
+      fireEvent.dragStart(row('Unu'), { dataTransfer });
+      fireEvent.dragOver(row('Cutie'), { dataTransfer, clientY: 110 });
+      fireEvent.drop(row('Cutie'), { dataTransfer, clientY: 110 });
+      fireEvent.keyDown(row('Unu'), { key: 'ArrowUp', altKey: true });
+      expect(row('Fundalul scenei')).toHaveAttribute('draggable', 'false');
+      expect((await save(onSaved)).ops).toEqual([
+        { type: 'move', id: 'e2', targetId: 'e5', position: 'inside' },
+        { type: 'move', id: 'e2', targetId: 'e5', position: 'before' },
+      ]);
+    } finally { data.elements.a = before; }
   });
 
   it('shows the structure returned by the preview and deletes a scene with its lines', async () => {

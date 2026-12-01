@@ -9,7 +9,10 @@ import ElementInspector from './editor/ElementInspector.jsx';
 import SceneElements from './editor/LayerList.jsx';
 import PreviewPlayer from './editor/PreviewPlayer.jsx';
 import StageOverlay from './editor/StageOverlay.jsx';
-import useElementEdits, { deletedScenes, newElementId, pendingText } from './editor/useElementEdits.js';
+import useElementEdits, { deletedScenes, newElementId, pendingStyle, pendingText } from './editor/useElementEdits.js';
+import { showStyles } from './editor/liveStyles.js';
+import { placementFor, stackingOf, textColorOn } from './editor/previewDom.js';
+import { pair, parsePair } from './editor/geometry.js';
 import { anchorAt, fittedDurations, isFresh, openScript, placeLines, scriptPayload, scriptSignature, signature, voiceOf } from './narrationLines.js';
 
 const seconds = value => `${(Math.round(value * 10) / 10).toFixed(1)}s`;
@@ -116,6 +119,9 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
   // Newly generated audio changes the preview even when the saved data does not.
   const audioKey = script?.segments.map(line => line.key).join() || '';
 
+  /* The inline styles of an element: the ones in the shown composition, then the latest changes. */
+  const itemById = useMemo(() => new Map(Object.values(elements).flat().map(item => [item.id, item])), [elements]);
+  const styleOf = id => Object.fromEntries(Object.entries({ ...itemById.get(id)?.style, ...pendingStyle(ops, id) }).filter(([, value]) => value !== null));
   // Unsaved changes are previewed through a server-built draft.
   useEffect(() => {
     if (!dirty) { setDraft(null); setDraftError(''); return; }
@@ -129,6 +135,17 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     return () => { clearTimeout(timer); controller.abort(); };
   }, [videoId, payloadKey, audioKey, dirty, invalid]);
   useEffect(() => () => sound.current?.pause(), []);
+
+  // Style changes are shown on the picture at once, ahead of the rebuilt preview.
+  const shown = useRef(new Set());
+  useEffect(() => {
+    if (!player) return;
+    for (const op of ops) if (op.type === 'setStyle' || op.type === 'move') shown.current.add(op.id);
+    const apply = () => { for (const id of shown.current) if (itemById.has(id)) showStyles(player, id, styleOf(id), player.appliedStyles?.[id]); };
+    apply();
+    player.addEventListener?.('ready', apply);
+    return () => player.removeEventListener?.('ready', apply);
+  }, [player, ops, itemById]);
 
   useEffect(() => {
     if (!player) return;
@@ -159,7 +176,23 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     if (block && (sceneId !== selectedId || timeRef.current < block.start || timeRef.current > block.start + Number(block.duration))) showScene(block);
   };
   const change = op => { setError(''); edits.push(op); };
-  const addElement = spec => { const newId = newElementId(); change({ type: 'add', sceneId: selectedId, newId, ...spec }); setLineId(null); setElementId(newId); };
+  const addElement = spec => {
+    const newId = newElementId(), scene = elements[selectedId]?.[0];
+    // New text takes a colour that can be read on this scene.
+    const color = spec.assetId ? undefined : textColorOn(player, scene?.id);
+    change({ type: 'add', sceneId: selectedId, newId, ...spec, ...(color ? { color } : {}) });
+    setLineId(null); setElementId(newId);
+  };
+  const previewStyles = (id, styles) => showStyles(player, id, { ...styleOf(id), ...styles }, player?.appliedStyles?.[id]);
+  const commitStyles = (id, styles) => { setError(''); edits.push({ type: 'setStyle', id, styles }, { merge: false }); };
+  const moveElement = (id, targetId, position) => {
+    // In another container the element keeps its place on screen; its drawing order follows the new neighbour.
+    const styles = { ...placementFor(player, id, targetId, position) };
+    const order = position === 'inside' ? null : stackingOf(player, targetId);
+    if (position !== 'inside' && order !== stackingOf(player, id)) styles['z-index'] = order;
+    change({ type: 'move', id, targetId, position, ...(Object.keys(styles).length ? { styles } : {}) });
+    setLineId(null); setElementId(id);
+  };
   const duplicateElement = id => { const newId = newElementId(); change({ type: 'duplicate', id, newId }); setElementId(newId); };
   const deleteElement = id => { change({ type: 'delete', id }); setElementId(null); };
   const deleteScene = () => {
@@ -307,6 +340,12 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     if (command && key === 'z') { event.preventDefault(); if (event.shiftKey) edits.redo(); else edits.undo(); }
     else if (command && key === 'y') { event.preventDefault(); edits.redo(); }
     else if ((key === 'delete' || key === 'backspace') && selectedElement && selectedElement.kind !== 'scene') { event.preventDefault(); deleteElement(selectedElement.id); }
+    else if (key.startsWith('arrow') && !command && !event.altKey && !event.defaultPrevented && selectedElement && selectedElement.kind !== 'scene') {
+      // Arrows nudge the selected element.
+      event.preventDefault();
+      const step = event.shiftKey ? 10 : 1, [x, y] = parsePair(styleOf(selectedElement.id).translate);
+      change({ type: 'setStyle', id: selectedElement.id, styles: { translate: pair(x + (key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0), y + (key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0)) } });
+    }
   };
   useEffect(() => {
     const listener = event => shortcut.current(event);
@@ -326,11 +365,13 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
       {!data ? !error && <p className={styles.loading}>Se încarcă scenele…</p> : !data.scenes.length ? <p className={styles.loading}>Această compoziție nu are scene editabile.</p> : <div className={styles.editor}>
         <div className={styles.top}>
           <SceneElements items={sceneItems} sceneId={selectedId} selectedId={elementId} assets={data.assets || []} canDeleteScene={blocks.length > 1}
-            onSelect={selectElement} onAdd={addElement} onDeleteScene={deleteScene} onCode={() => { player?.pause?.(); setCodeOpen(true); }} />
+            onSelect={selectElement} onAdd={addElement} onMove={moveElement} onDeleteScene={deleteScene} onCode={() => { player?.pause?.(); setCodeOpen(true); }} />
           <div className={styles.stage}>
-            <div className={styles.frame} style={{ aspectRatio: `${data.width}/${data.height}` }}>
-              <PreviewPlayer source={dirty && draft?.html ? { srcdoc: draft.html } : { src: `/api/video/${videoId}/composition?edit=1` }} onPlayer={setPlayer} />
-              <StageOverlay player={player} selectedId={elementId} onSelect={selectElement} />
+            <div className={styles.frame} style={{ '--ratio': data.width / data.height }}>
+              <PreviewPlayer source={dirty && draft?.html ? { srcdoc: draft.html } : { src: `/api/video/${videoId}/composition?edit=1` }}
+                applied={Object.fromEntries(Object.values((dirty && draft?.html && draft.elements) || data.elements || {}).flat().map(item => [item.id, item.style]))} onPlayer={setPlayer} />
+              <StageOverlay player={player} items={sceneItems} selectedId={elementId} styleOf={styleOf}
+                onSelect={id => { selectElement(id); }} onPreview={previewStyles} onCommit={commitStyles} />
             </div>
           </div>
           {codeOpen && <CodePanel sceneId={selectedId} sceneSource={(current?.code || data.code)?.[selectedId]} documentSource={current?.source || data.source}

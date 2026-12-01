@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, BringToFront, Copy, CornerLeftUp, Italic, SendToBack, Trash2 } from 'lucide-react';
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Copy, CornerLeftUp, Italic, Trash2 } from 'lucide-react';
+import NumberField from './NumberField.jsx';
+import PositionPanel from './PositionPanel.jsx';
 import { appearanceOf } from './previewDom.js';
 import { pendingAnimation, pendingStyle, pendingText } from './useElementEdits.js';
 import fields from '../SceneEditor.module.css';
@@ -23,16 +25,6 @@ export function toHex(color = '') {
   return `#${parts.slice(0, 3).map(part => Math.round(part).toString(16).padStart(2, '0')).join('')}`;
 }
 
-function NumberField({ label, value, step = 1, min, max, unit = '', onValue }) {
-  // Keeps what is being typed, such as a lone minus sign.
-  const [typed, setTyped] = useState(null);
-  return <label className={fields.field}><span>{label}</span>
-    <input type="number" step={step} min={min} max={max} value={typed ?? value} placeholder="auto"
-      onChange={event => { setTyped(event.target.value); const parsed = parseFloat(event.target.value); if (Number.isFinite(parsed) && (min === undefined || parsed >= min) && (max === undefined || parsed <= max)) onValue(`${parsed}${unit}`); }}
-      onBlur={() => setTyped(null)} />
-  </label>;
-}
-
 /** Everything that can be changed on the selected element. */
 export default function ElementInspector({ element, scene, ops, player, revision, fonts, assets, onChange, onSelect, onDuplicate, onDelete }) {
   const [tab, setTab] = useState(element.kind === 'scene' ? 'style' : 'content');
@@ -50,27 +42,18 @@ export default function ElementInspector({ element, scene, ops, player, revision
   const own = { ...element.style, ...pendingStyle(ops, element.id) };
   const value = property => own[property] ?? look?.[property] ?? '';
   const style = styles_ => onChange({ type: 'setStyle', id: element.id, styles: styles_ });
-  const [x = '0px', y = '0px'] = (own.translate || '0px 0px').split(/\s+/);
   const family = (value('font-family').split(',')[0] || '').replace(/["']/g, '').trim();
   const hasText = element.kind === 'text' || element.kind === 'box';
   const isMedia = element.kind === 'image' || element.kind === 'video';
   const z = Number(value('z-index')) || 0;
-  // Ordering needs a positioned element; relative keeps it where it is.
-  const inFlow = value('position') === 'static' ? { position: 'relative' } : {};
   const animation = pendingAnimation(ops, element.id) ?? element.anim;
   const animationType = animation?.type || 'original';
   const setAnimation = changes => {
     const next = { type: animationType, at: animation?.at ?? 0.2, duration: animation?.duration ?? 0.6, ...changes };
     onChange({ type: 'setAnimation', id: element.id, animation: next.type === 'original' ? null : next });
   };
-  const place = (column, row) => {
-    const share = look?.share || { width: 40, height: 20 };
-    const at = (slot, size) => Math.round([5, (100 - size) / 2, 95 - size][slot] * 10) / 10;
-    style({ left: `${at(column, share.width)}%`, top: `${at(row, share.height)}%`, translate: '0px 0px' });
-  };
-
   return <>
-    <div className={fields.inspectorHeader}><strong>{KINDS[element.kind]}</strong>
+    <div className={fields.inspectorHeader}><strong>{element.name || KINDS[element.kind]}</strong>
       <div>
         {element.parentId && <button type="button" className={fields.iconButton} title="Selectează containerul" aria-label="Selectează containerul" onClick={() => onSelect(element.parentId)}><CornerLeftUp size={14} /></button>}
         {element.kind !== 'scene' && element.kind !== 'canvas' && <button type="button" className={fields.iconButton} title="Duplică" aria-label="Duplică elementul" onClick={onDuplicate}><Copy size={14} /></button>}
@@ -152,31 +135,8 @@ export default function ElementInspector({ element, scene, ops, player, revision
       </label>}
     </>}
 
-    {tab === 'position' && (element.kind === 'scene' ? <p className={fields.muted}>Scena ocupă tot cadrul. Durata se schimbă pe timeline.</p> : <>
-      <div className={styles.pair}>
-        <NumberField label="Mutare orizontală (px)" step={5} value={number(x)} onValue={next => style({ translate: `${next}px ${y}` })} />
-        <NumberField label="Mutare verticală (px)" step={5} value={number(y)} onValue={next => style({ translate: `${x} ${next}px` })} />
-      </div>
-      <div className={styles.pair}>
-        <NumberField label="Lățime (px)" min={1} max={8000} step={10} unit="px" value={own.width?.endsWith('px') ? number(own.width) : ''} onValue={width => style({ width })} />
-        <NumberField label="Înălțime (px)" min={1} max={8000} step={10} unit="px" value={own.height?.endsWith('px') ? number(own.height) : ''} onValue={height => style({ height })} />
-      </div>
-      <div className={styles.pair}>
-        <NumberField label="Scară (%)" min={5} max={900} step={5} value={own.scale ? Math.round(Number(own.scale) * 100) : 100} onValue={next => style({ scale: String(Math.round(Number(next)) / 100) })} />
-        <NumberField label="Rotire (grade)" min={-360} max={360} step={5} unit="deg" value={number(own.rotate) || 0} onValue={rotate => style({ rotate })} />
-      </div>
-      {value('position') === 'absolute' && <>
-        <span className={styles.caption}>Așază în cadru</span>
-        <div className={styles.presets} role="group" aria-label="Poziție în cadru">
-          {['Sus', 'Mijloc', 'Jos'].flatMap((vertical, row) => ['stânga', 'centru', 'dreapta'].map((horizontal, column) =>
-            <button type="button" key={`${row}${column}`} aria-label={`${vertical} ${horizontal}`} title={`${vertical} ${horizontal}`} onClick={() => place(column, row)}><i /></button>))}
-        </div>
-      </>}
-      <div className={styles.toolbar} role="group" aria-label="Ordine">
-        <button type="button" onClick={() => style({ 'z-index': String(Math.min(9999, z + 10)), ...inFlow })}><BringToFront size={14} /> Mai în față</button>
-        <button type="button" onClick={() => style({ 'z-index': String(Math.max(-999, z - 10)), ...inFlow })}><SendToBack size={14} /> Mai în spate</button>
-      </div>
-    </>)}
+    {tab === 'position' && (element.kind === 'scene' ? <p className={fields.muted}>Scena ocupă tot cadrul. Durata se schimbă pe timeline.</p>
+      : <PositionPanel element={element} player={player} own={own} zIndex={z} position={value('position')} onStyle={style} />)}
 
     {tab === 'animation' && <>
       <label className={fields.field}><span>Cum apare</span>

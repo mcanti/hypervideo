@@ -147,3 +147,49 @@ describe('editing code', () => {
     expect(applyOps(page(), [{ type: 'setDocument', html: page().replace('Al doilea', 'Alt titlu') }]).html).toContain('Alt titlu');
   });
 });
+
+describe('adding and rearranging', () => {
+  const add = (kind, more = {}) => applyOps(page(), [{ type: 'add', sceneId: 'a', newId: 'nnew1', kind, ...more }]).html;
+  it('offers many kinds of element, named, centred and sized for the frame', () => {
+    for (const [kind, name] of [['heading', 'Titlu'], ['subheading', 'Subtitlu'], ['paragraph', 'Paragraf'], ['list', 'Listă'], ['quote', 'Citat'], ['stat', 'Cifră mare'], ['badge', 'Etichetă'], ['button', 'Buton'],
+      ['rect', 'Dreptunghi'], ['circle', 'Cerc'], ['line', 'Linie'], ['triangle', 'Triunghi'], ['diamond', 'Romb'], ['star', 'Stea'], ['arrow', 'Săgeată'], ['container', 'Container'], ['card', 'Card']]) {
+      const html = add(kind);
+      expect(find(html, 'a', item => item.id === 'nnew1'), kind).toMatchObject({ name, movable: true });
+      expect(tagOf(html, 'nnew1'), kind).toMatch(/position:\s*absolute;\s*left:\s*\d+px;\s*top:\s*\d+px;\s*width:\s*\d+px/);
+    }
+    expect(tagOf(add('container'), 'nnew1').match(/z-index/g)).toHaveLength(1);
+    expect(find(add('list'), 'a', item => item.label === 'Al doilea punct')).toBeTruthy();
+    expect(add('emoji', { emoji: '🚀' })).toContain('>🚀</div>');
+    expect(tagOf(add('heading', { color: '#111827' }), 'nnew1')).toContain('color:#111827');
+    for (const wrong of [{ kind: 'emoji', emoji: '<b>' }, { kind: 'nu-exista' }, { kind: 'heading', color: 'red;x:url(1)' }, { kind: 'constructor' }]) {
+      expect(() => add(wrong.kind, wrong), JSON.stringify(wrong)).toThrow(/invalidă|necunoscut/i);
+    }
+  });
+
+  const card = idOf(base, 'a', 'card'), scene = describeElements(base).a[0].id, row = idOf(base, 'a', 'Rând');
+  const move = (id, targetId, position, styles) => applyOps(page(), [{ type: 'move', id, targetId, position, ...(styles ? { styles } : {}) }]).html;
+  const tree = html => describeElements(html).a.map(item => [item.label.split(' ')[0], item.depth]);
+
+  it('changes the order and the parent, with the place given for it', () => {
+    expect(tree(move(card, title, 'before'))).toEqual([['Fundalul', 0], ['card', 1], ['Rând', 2], ['Primul', 1], ['cuvânt', 2]]);
+    const into = move(title, card, 'inside', { position: 'absolute', left: '12.5px', top: '-3px', width: '200px', right: 'auto', margin: '0px', 'z-index': null });
+    expect(tree(into)).toEqual([['Fundalul', 0], ['card', 1], ['Rând', 2], ['Primul', 2], ['cuvânt', 3]]);
+    expect(tagOf(into, title)).toContain('left: 12.5px');
+    expect(tagOf(into, title)).toContain('position: absolute');
+    expect(into.match(/data-edit-id="[^"]+"/g)).toHaveLength(base.match(/data-edit-id="[^"]+"/g).length);
+    // Out of its container, back onto the scene.
+    expect(tree(move(row, scene, 'inside'))).toEqual([['Fundalul', 0], ['Primul', 1], ['cuvânt', 2], ['card', 1], ['Rând', 1]]);
+    expect(into).toContain('tl.from("#a .title"');
+  });
+
+  it('refuses moves that would break the composition', () => {
+    const [other, video, heading] = describeElements(base).b;
+    for (const [args, reason] of [[[card, row, 'inside'], /în el însuși/], [[card, card, 'before'], /în el însuși/], [[card, title, 'inside'], /nu poate conține/], [[scene, other.id, 'inside'], /timeline/],
+      [[video.id, card, 'inside'], /video/i], [[card, video.id, 'after'], /video/i], [[card, scene, 'after'], /într-o scenă/], [[card, 'e999', 'before'], /destinație/], [[card, title, 'middle'], /invalidă/]]) {
+      expect(() => move(...args), String(args)).toThrow(reason);
+    }
+    expect(() => move(title, card, 'inside', { position: 'fixed' })).toThrow(/invalidă/);
+    expect(describeElements(move(card, heading.id, 'after')).b.some(item => item.id === card)).toBe(true);
+    expect(describeElements(base).b[1]).toMatchObject({ kind: 'video', movable: false });
+  });
+});

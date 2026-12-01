@@ -9,7 +9,7 @@ const mergeKey = op => op.type === 'setStyle' ? `style:${op.id}:${Object.keys(op
 export const newElementId = () => `n${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 /** Inline styles the user has changed on an element, newest last. */
-export const pendingStyle = (ops, id) => Object.assign({}, ...ops.filter(op => op.type === 'setStyle' && op.id === id).map(op => op.styles));
+export const pendingStyle = (ops, id) => Object.assign({}, ...ops.filter(op => (op.type === 'setStyle' || op.type === 'move') && op.id === id).map(op => op.styles));
 export const pendingText = (ops, id, index) => ops.findLast(op => op.type === 'setText' && op.id === id && op.index === index)?.value;
 export const pendingAnimation = (ops, id) => ops.findLast(op => op.type === 'setAnimation' && op.id === id)?.animation;
 export const deletedScenes = ops => new Set(ops.filter(op => op.type === 'deleteScene').map(op => op.sceneId));
@@ -20,8 +20,9 @@ export default function useElementEdits() {
   const last = useRef({ key: '', at: 0 });
   const forget = () => { last.current = { key: '', at: 0 }; };
 
-  const push = op => {
-    const key = mergeKey(op), at = Date.now();
+  // `merge: false` keeps a change as its own undo step, such as one drag.
+  const push = (op, options = {}) => {
+    const key = options.merge === false ? '' : mergeKey(op), at = Date.now();
     const merge = !!key && last.current.key === key && at - last.current.at < MERGE_WINDOW;
     last.current = { key, at };
     setHistory(({ ops }) => ({ ops: [...(merge ? ops.slice(0, -1) : ops), op], undone: [] }));

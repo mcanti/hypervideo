@@ -229,6 +229,11 @@ Editorul trimite o listă de operații (`server/src/services/element-editor.js`)
 
 Limite: ce desenează un script (conținutul unui canvas 3D) se editează doar ca întreg; mutarea cu mouse-ul nu există încă (poziția se dă din panou). Codul editat rulează în previzualizare cu drepturile aplicației.
 
+**Poziționare:** pe imagine, click selectează, tragerea mută, iar mânerele redimensionează (colțurile unui text îl măresc, laturile îi schimbă lățimea). Elementul se lipește de centrul cadrului, de marginea de siguranță (6%) și de celelalte elemente; Alt oprește lipirea, Shift blochează o axă sau schimbă păstrarea proporției. Alt+click ajunge la elementul de dedesubt, săgețile mută cu 1 px (10 cu Shift). Tab-ul „Poziție” arată X, Y, lățimea și înălțimea în pixelii videoclipului și aliniază în cadru. Un element „în aranjament” este așezat de containerul lui; „Fă-l liber” îl scoate fără să-l mute.
+
+**Elemente și structură:** „Adaugă element” oferă texte, forme, containere, carduri, pictograme și materialele proiectului (`server/src/services/element-templates.js`). În lista de elemente, tragerea (sau Alt + săgeți) schimbă ordinea și containerul. La mutarea în alt container elementul rămâne unde era pe ecran; animațiile generate care depindeau de vechiul container pot să nu se mai aplice. Scenele și clipurile video nu își schimbă locul în listă.
+
+
 ## Video-sumar dintr-un video
 
 Un video-sumar pornește din tab-ul „Materiale”:
