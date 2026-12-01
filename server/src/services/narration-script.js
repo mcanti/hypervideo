@@ -79,7 +79,7 @@ export function mixLines(placed, buffers) {
 /** Turn delivery notes, a script, or nothing at all into separate spoken lines. */
 export async function writeScript({ brief, scenes, source = '', style = '', voice = 'Kore' }) {
   if (!process.env.GEMINI_API_KEY) throw problem(503, 'GEMINI_API_KEY nu este configurată.');
-  const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: 'gemini-3.5-flash', generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } });
+  const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: 'gemini-3.5-flash', generationConfig: { responseMimeType: 'application/json', temperature: 0.2 } }, { timeout: 120_000 });
   const sceneList = scenes.map((scene, i) => `${i + 1}. ${scene.duration}s, at most ${Math.max(2, Math.floor(scene.duration * 1.7))} words if you write them. On screen: ${scene.texts.map(text => text.value).join(' | ') || '(no text)'}`).join('\n');
   const result = await model.generateContent([
     { text: `You prepare the voiceover of a video. A speech engine will read every character of "text" aloud.

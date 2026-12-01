@@ -18,6 +18,12 @@
 .placeholder p { margin:0; }
 .placeholder progress { width:220px; height:6px; accent-color:#8271f4; }
 .spin { color:#8271f4; animation:spin .8s linear infinite; }
+.current { color:#e9eaf3; font-weight:600; }
+.log { list-style:none; margin:6px 0 0; padding:0; width:100%; max-height:190px; overflow:auto; text-align:left; font-size:12px; }
+.log li { display:flex; align-items:flex-start; gap:7px; padding:3px 0; }
+.log li span { flex:1; }
+.log li svg { flex-shrink:0; margin-top:3px; color:#5fbf8f; }
+.log li small { flex-shrink:0; opacity:.7; }
 @keyframes spin { to { transform:rotate(360deg); } }
 
 .details { display:flex; flex-direction:column; gap:10px; max-height:42%; overflow:auto; padding:0 14px; }

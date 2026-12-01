@@ -3,6 +3,7 @@ import { interact, createMeter } from './gemini.js';
 import { runTools, schemaError } from './runner.js';
 import { createTrace } from './trace.js';
 import { useTools } from './job.js';
+import { inventedClaims } from './planner.js';
 
 const usage = { total_tokens: 100, total_input_tokens: 70, total_output_tokens: 20, total_thought_tokens: 10 };
 let counter = 0;
@@ -107,6 +108,14 @@ describe('the tool loop', () => {
     expect(schemaError({ type: 'string', enum: ['a'] }, 'b')).toContain('one of');
     expect(schemaError({ type: 'array', items: { type: 'integer' } }, [1, 'x'])).toContain('[1]');
   });
+});
+
+it('finds figures and promises that the request never gave', () => {
+  const request = 'Reducere de 20% până pe 15 mai, în 3 pași. Peste 1.500 clienți.';
+  expect(inventedClaims('Reducere 20 %, pasul 1 din 3, 15 mai', request)).toEqual([]);
+  expect(inventedClaims('Deschis 24/7 · Ediția 2025 · 5% extra · 9 lei', request)).toEqual(['24', '2025', '5%', '9 lei']);
+  expect(inventedClaims('Progres garantat, testare GRATUITĂ, free trial, acces nelimitat', request)).toEqual(['garantat', 'GRATUITĂ', 'free', 'nelimitat']);
+  expect(inventedClaims('Consultație gratuită · freelance', 'Prima consultație e gratuit.')).toEqual([]);
 });
 
 it('chooses the engine per kind of job', () => {

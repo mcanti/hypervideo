@@ -7,7 +7,7 @@ const STEPS = {
   submit_plan: 'Planul scenelor', write_composition: 'Scrie compoziția', replace_text: 'Modifică un fragment', replace_scene: 'Rescrie o scenă',
   rewrite_document: 'Rescrie compoziția', check: 'Verificare', finish: 'Încheiere', visual_check: 'Verificare vizuală',
 };
-const ORIGINS = { upload: 'Materiale', website: 'de pe site', video_moment: 'din videoclip', stock: 'stock', pexels: 'Pexels', openverse: 'Openverse' };
+const ORIGINS = { upload: 'Materiale', website: 'de pe site', video_moment: 'din videoclip', stock: 'din Materiale (stock)' };
 // The arguments are shortened text, so only the telling value is read from them.
 const detail = args => /"(?:query|name_starts_with|name_contains|scene_id)":\s*"([^"]*)"/.exec(args || '')?.[1];
 

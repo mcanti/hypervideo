@@ -64,7 +64,7 @@ describe('rendering with options', () => {
     await vi.waitFor(() => expect(renders).toHaveLength(1));
     expect(renders[0]).toMatchObject({ quality: 'delivery', fps: 60, resolution: 'portrait-1440p' });
     renders[0].onProgress({ percent: 41, step: 'Streaming frame 55/240 (5 workers)' });
-    await vi.waitFor(async () => expect((await status()).progress).toEqual({ step: 'rendering_video', message: '🎬 Se randează cadrul 55 din 240', pct: 41 }));
+    await vi.waitFor(async () => expect((await status()).progress).toMatchObject({ step: 'rendering_video', message: '🎬 Se randează cadrul 55 din 240', pct: 41 }));
     finish({ ok: true, outputPath: output });
     await until('ready');
     expect((await status()).debugInfo.render).toMatchObject({ fps: 60, quality: 'delivery', scale: 2 });

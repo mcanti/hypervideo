@@ -23,26 +23,26 @@ export async function composeWithTools({ version, prompt, options, workDir, plan
     const context = [resolveMentions(prompt, version.assets),
       options.siteAssetIds?.length ? `These materials come from the brand's website; prefer them over invented mockups where they fit: ${options.siteAssetIds.map(id => session.keyOf(id)).filter(Boolean).join(', ')}.` : '',
       options.brandLogoRelPath ? 'The brand logo is available separately and may be shown without listing it.' : '',
+      options.websiteName ? `Website/brand name: ${options.websiteName}.` : '',
       ...[['Target audience', options.audience], ['Visual style', options.creativeStyle], ['Goal and key message', options.creativeGoal], ['Art direction', options.direction]]
         .map(([label, value]) => value ? `${label}: ${String(value).slice(0, 1500)}` : '')].filter(Boolean).join('\n\n');
-    await onProgress?.('🗺️ Planific scenele...');
     plan = await planVideo({ session, request: context, duration, threeD: options.threeD, required: wanted, job, onProgress });
     version = session.version;
   }
   const assets = await materializeVersionAssets(version, workDir);
-  await onProgress?.('✍️ Scriu compoziția...');
-  const html = await writeFromPlan({ plan, prompt: resolveMentions(prompt, assets), options: { ...options, duration }, job });
+  const html = await writeFromPlan({ plan, prompt: resolveMentions(prompt, assets), options: { ...options, duration }, job, onProgress });
   const paths = planAssets(plan).map(asset => asset.path);
-  return { html, plan, version, assets, constraints: { required: paths, allowed: paths, textFree: plan.scenes.flatMap((scene, index) => scene.textFree ? [index] : []), scenes: plan.scenes.length, duration } };
+  const texts = [...plan.scenes.flatMap(scene => scene.text), options.websiteName].filter(Boolean);
+  return { html, plan, version, assets, constraints: { required: paths, allowed: paths, textFree: plan.scenes.flatMap((scene, index) => scene.textFree ? [index] : []), texts, scenes: plan.scenes.length, duration } };
 }
 
 /** Check the written composition and have what is wrong corrected. Returns the problems that remain. */
 export async function checkAndFix({ engine, constraints, plan, job, threeD, onProgress }) {
-  await onProgress?.('🔍 Verific rezultatul...');
+  await onProgress?.('🔍 Verific: lint, fișiere, materiale, texte, durată...');
   const { problems } = await validateComposition({ engine, ...constraints });
   job.trace.step('check', 'check', {}, problems.length ? describeProblems(problems) : 'All checks passed.');
   if (!problems.length) return [];
-  await onProgress?.('🛠️ Corectez problemele găsite...');
+  await onProgress?.(`🛠️ Corectez ${problems.length === 1 ? 'o problemă' : `${problems.length} probleme`}: ${problems[0].message}`);
   const media = planAssets(plan).map(asset => `- ${asset.name} (${asset.kind}): ${asset.path}`).join('\n');
   try {
     const result = await editComposition({ engine, session: null, fix: true, phase: 'fix', constraints, threeMode: plan.use3d ? 'on' : threeD === 'on' ? 'on' : 'off',

@@ -32,7 +32,7 @@ export function matchPattern(library, pattern) {
 /** Ask which materials the brief means: `{ assets, stock, missing }`. */
 export async function planMaterials({ brief, library, stockAvailable }) {
   const listed = library.slice(0, MAX_LISTED);
-  const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: MODEL, generationConfig: { responseMimeType: 'application/json', temperature: 0 } });
+  const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: MODEL, generationConfig: { responseMimeType: 'application/json', temperature: 0 } }, { timeout: 90_000 });
   const result = await model.generateContent([
     { text: `You prepare the materials of a video before it is composed. Return JSON only:
 {"numbers":[],"namePatterns":[{"startsWith":"","contains":"","kind":"","limit":0}],"stock":[{"type":"image or video","query":"","count":1,"purpose":""}],"missing":""}

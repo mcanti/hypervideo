@@ -47,7 +47,7 @@ export async function selectThreeSkills({ brief, mode = 'auto' }) {
   let answer = {};
   try {
     const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY)
-      .getGenerativeModel({ model: 'gemini-3.5-flash', generationConfig: { responseMimeType: 'application/json' } });
+      .getGenerativeModel({ model: 'gemini-3.5-flash', generationConfig: { responseMimeType: 'application/json' } }, { timeout: 60_000 });
     const result = await model.generateContent([{ text: SELECT_PROMPT }, { text: String(brief || '').slice(0, 6000) }]);
     answer = JSON.parse(result.response.text()) || {};
   } catch (err) {

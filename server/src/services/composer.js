@@ -1,4 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { COMPOSER_MODEL } from './models.js';
 import { finalizeComposition } from './engine/finalize.js';
 import { selectThreeSkills, threeGuide } from './three-skills.js';
 import { findDirection } from './art-direction.js';
@@ -9,8 +10,11 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
  * Generate a HyperFrames composition HTML from a natural language prompt
  * Retries on transient failures (503, 429)
  */
+// Without a limit a request that never answers would leave the job running forever.
+const COMPOSER_TIMEOUT = 240_000;
+
 export async function composeFromPrompt(prompt, options = {}) {
-  const model = genAI.getGenerativeModel({ model: 'gemini-3.5-flash' });
+  const model = genAI.getGenerativeModel({ model: COMPOSER_MODEL }, { timeout: COMPOSER_TIMEOUT });
   const { system, user, threeRules, width, height, duration, brandLogoRelPath } = await compositionRequest(prompt, options);
 
   // Retry up to 3 times with backoff on 503/429
@@ -29,8 +33,10 @@ export async function composeFromPrompt(prompt, options = {}) {
       if (isRetryable && attempt < 2) {
         const delay = (attempt + 1) * 5000;
         console.log(`[composer] Gemini ${err.message?.slice(0, 50)}... retry ${attempt + 1}/3 in ${delay}ms`);
+        await options.onRetry?.(attempt + 1);
         await new Promise(r => setTimeout(r, delay));
       } else {
+        if (/abort|timeout/i.test(`${err.name} ${err.message}`)) throw new Error('Gemini nu a răspuns în 4 minute. Încearcă din nou.');
         throw err;
       }
     }

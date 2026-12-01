@@ -40,6 +40,14 @@ describe('validating a composition', () => {
     expect(codes(await validate(page({ second: '<svg><text>Salut</text></svg>' }), { textFree: [1] }))).toEqual(['text_in_text_free_scene']);
     expect(codes(await validate(page({ second: '<div></div><svg><circle r="4"/></svg>' }), { textFree: [1, 7] }))).toEqual([]);
   });
+  it('rejects words that were not planned, however they are split', async () => {
+    const texts = ['Titlu', 'Învățați limba română de oriunde', 'lumi.bot', 'Încearcă acum'];
+    const body = '<h1><span>Î</span><span>n</span>vățați limba română <em>DE ORIUNDE</em></h1><p>lumi.bot · Încearcă acum →</p>';
+    expect(codes(await validate(page({ body, second: '<h2>Titlu</h2>' }), { texts }))).toEqual([]);
+    const result = await validate(page({ body: '<h1>Titlu</h1><small>[ 01 // RO ]</small>', second: '<p>Ediția 2025</p>' }), { texts });
+    expect(codes(result)).toEqual(['unplanned_text']);
+    expect(result.problems[0].message).toContain('scene 1: "[ 01 // RO ]", scene 2: "Ediția 2025"');
+  });
   it('rejects a wrong length and passes on the static validator, saying when it could not check', async () => {
     const result = await validate(page(), { duration: 12 }, { lintFindings: async () => ({ checked: true, findings: [{ code: 'video_nested', message: 'Move the video.' }] }) });
     expect(codes(result)).toEqual(['wrong_duration', 'lint:video_nested']);

@@ -13,7 +13,7 @@ const MAX_STOCK = 3, CANDIDATES = 6, MAX_BRIEF = 60000;
 async function ask(parts, { json = false, temperature } = {}) {
   if (!process.env.GEMINI_API_KEY) throw new Error('GEMINI_API_KEY is not configured');
   const generationConfig = { ...(json ? { responseMimeType: 'application/json' } : {}), ...(temperature === undefined ? {} : { temperature }) };
-  const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: MODEL, generationConfig });
+  const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({ model: MODEL, generationConfig }, { timeout: 120_000 });
   const result = await model.generateContent(parts);
   const text = result.response.text().trim().replace(/^```(?:json|markdown)?\s*/i, '').replace(/\s*```$/, '');
   return json ? JSON.parse(text) : text;

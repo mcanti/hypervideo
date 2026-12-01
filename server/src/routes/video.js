@@ -30,6 +30,9 @@ import { materialsForBrief } from '../services/brief-materials.js';
 import { repairMissingMedia } from '../services/composition-media.js';
 import { correctComposition } from '../services/engine/repair.js';
 import { createJob, useTools } from '../services/engine/job.js';
+import { nextProgress } from '../services/progress-log.js';
+import { engineModels } from '../services/engine/gemini.js';
+import { COMPOSER_MODEL } from '../services/models.js';
 import { adjustWithTools } from '../services/engine/adjust.js';
 import { composeWithTools, checkAndFix } from '../services/engine/generate.js';
 import { planSurpriseWithTools, briefWithMaterials } from '../services/engine/surprise.js';
@@ -56,9 +59,9 @@ function queryOne(db, sql, params = []) {
 }
 
 async function updateProgress(videoId, step, message, pct) {
-  const progress = JSON.stringify({ step, message, pct });
   try {
     const db = await getDb();
+    const progress = JSON.stringify(nextProgress(queryOne(db, 'SELECT progress FROM videos WHERE id = ?', [videoId])?.progress, { step, message, pct }));
     db.run('UPDATE videos SET progress = ?, updated_at = datetime(\'now\') WHERE id = ?', [progress, videoId]);
     await saveAndClose(db);
   } catch {}
@@ -196,8 +199,9 @@ async function lookIfAsked(videoId, options, pct) {
 /** Narration lengthens scenes, so the result is checked once more before it is reported. */
 async function reportJob(videoId, engine, made, problems) {
   try {
-    const { required, allowed, textFree, scenes } = made.constraints;
-    const final = (await validateComposition({ engine, required, allowed, textFree, scenes, runtime: false })).problems;
+    // Narration may have made the video longer; the planned length no longer holds.
+    const { duration, ...constraints } = made.constraints;
+    const final = (await validateComposition({ engine, ...constraints, runtime: false })).problems;
     const all = [...new Map([...problems.filter(item => item.code === 'runtime_error'), ...final].map(item => [item.message, item])).values()];
     const left = [...made.plan.notes, ...all.map(item => item.message)];
     await updateDebug(videoId, { ai: await made.job.close(made.version, all), ...(left.length ? { quality_error: left.join(' · ').slice(0, 600) } : {}) });
@@ -208,7 +212,7 @@ async function reportJob(videoId, engine, made, problems) {
 async function adjustAgent(videoId, { engine, original, version, parentVersion, orientation }) {
   const job = createJob();
   const recap = await sourceVideoOf(parentVersion.prompt, version.projectId).then(Boolean, () => true);
-  await updateProgress(videoId, 'ai_working', 'Se aplică ajustarea...', 10);
+  await updateProgress(videoId, 'ai_working', `🤖 AI (${engineModels().planner}) analizează compoziția și cererea...`, 10);
   let pct = 10;
   const result = await adjustWithTools({ engine, original, version, parentVersion, orientation, recap, job,
     onProgress: message => updateProgress(videoId, 'ai_working', message.slice(0, 200), pct = Math.min(30, pct + 2)) });
@@ -219,11 +223,14 @@ async function adjustAgent(videoId, { engine, original, version, parentVersion, 
   return result.version;
 }
 
+const countScenes = html => { try { return describeScenes(html).scenes.length; } catch { return 0; } };
+
 /** What the validator finds goes back to the model once; what stays is shown. */
 async function checkQuality(videoId, engine, prompt, assets, pct) {
   try {
+    await updateProgress(videoId, 'validating', '🔍 Verific compoziția: lint, fișiere lipsă, scripturi...', pct);
     const left = await correctComposition({ engine, prompt, assets,
-      onStart: () => updateProgress(videoId, 'fixing', '🛠️ Se corectează problemele găsite...', pct) });
+      onStart: problems => updateProgress(videoId, 'fixing', `🛠️ Corectez cu AI ${problems.length === 1 ? 'o problemă' : `${problems.length} probleme`}: ${problems[0].message}`.slice(0, 200), pct) });
     if (left.length) await updateDebug(videoId, { quality_error: left.map(item => item.message).join(' · ').slice(0, 600) });
   } catch (err) { console.warn('[quality] check failed:', err.message); }
 }
@@ -370,7 +377,7 @@ async function adjustInBackground(videoId, parent, parentVersion, version) {
     version = asked.version;
     const problems = asked.problems;
     const assets = await materializeVersionAssets(version, workDir);
-    await updateProgress(videoId, 'generating_composition', 'Se aplică ajustarea...', 15);
+    await updateProgress(videoId, 'generating_composition', `✏️ AI (${COMPOSER_MODEL}) rescrie compoziția cu ajustarea cerută. Durează de obicei 30–120 s.`, 15);
     const instruction = resolveMentions(version.instruction, assets) + materialsSection(asked.wanted, assets);
     const revised = await adjustComposition({ html: original, prompt: resolveMentions(parentVersion.prompt, assets), instruction, assets, threeMode: version.settings?.threeD });
     const file = path.join(workDir, 'index.html');
@@ -387,7 +394,7 @@ async function adjustInBackground(videoId, parent, parentVersion, version) {
     await checkThree(videoId, engine, resolveMentions(parentVersion.prompt, assets), assets, 25);
     await checkQuality(videoId, engine, instruction, assets, 30);
     }
-    await updateProgress(videoId, 'updating_brief', 'Se actualizează brief-ul versiunii...', 35);
+    await updateProgress(videoId, 'updating_brief', '📝 Actualizez brief-ul versiunii...', 35);
     let brief;
     try { brief = await rewriteBrief({ brief: parentVersion.prompt, instruction: version.instruction, assets: [...version.assets, ...await linkedVideos(version.projectId)] }); }
     catch (err) {
@@ -505,8 +512,8 @@ async function surpriseInBackground(videoId, parent, parentVersion, version) {
 async function checkThree(videoId, engine, prompt, assets, pct) {
   try {
     const problems = await verifyThree({ engine, prompt, assets,
-      onStart: () => updateProgress(videoId, 'checking_3d', '🧊 Se verifică scenele 3D...', pct),
-      onFix: () => updateProgress(videoId, 'fixing_3d', '🧊 Se corectează scenele 3D...', pct) });
+      onStart: () => updateProgress(videoId, 'checking_3d', '🧊 Verific scenele 3D rulând video-ul în browser (până la 3 min)...', pct),
+      onFix: problems => updateProgress(videoId, 'fixing_3d', `🧊 Corectez scenele 3D cu AI: ${problems?.[0] || ''}`.slice(0, 200), pct) });
     if (problems.length) await updateDebug(videoId, { three_error: problems.join(' · ') });
   } catch (err) { console.warn('[three] check failed:', err.message); }
 }
@@ -893,7 +900,7 @@ async function generateInBackground(videoId, prompt, options) {
     let siteAssetIds = [];
 
     if (options.sourceUrl) {
-      await updateProgress(videoId, 'fetching_website', '🌐 Se preia site-ul...', 1);
+      await updateProgress(videoId, 'fetching_website', `🌐 Se preia site-ul ${options.sourceUrl}`.slice(0, 200), 1);
       let renderedHTML = '';
       try {
         // Only public addresses are opened, so a link cannot reach the server's own network.
@@ -919,6 +926,7 @@ async function generateInBackground(videoId, prompt, options) {
             options.version = await reviseVersion(options.version, { assetIds: siteAssetIds });
           }
           await updateDebug(videoId, { site_materials: materials.length });
+          await updateProgress(videoId, 'saving_identity', `🖼️ ${materials.length} materiale salvate de pe site`, 4);
         } catch (e) { console.warn('[generate] Could not save website materials:', e.message); }
       }
 
@@ -983,7 +991,6 @@ async function generateInBackground(videoId, prompt, options) {
       ? (() => { const workDir = path.join(projectDir(options.version.projectId), 'versions', options.version.id, 'composition'); return { workDir, engine: new HyperFramesEngine(workDir) }; })()
       : await createEngine(PROJECTS_DIR);
     const { engine, workDir } = workspace;
-    await updateProgress(videoId, 'initialized', '📁 Proiect creat', 8);
 
     // Save site logo to disk
     let brandLogoPath = null;
@@ -1012,12 +1019,12 @@ async function generateInBackground(videoId, prompt, options) {
       }
     }
 
-    await updateProgress(videoId, 'generating_composition', '🤖 Se generează conținutul video...', 10);
+    if (!agent) await updateProgress(videoId, 'generating_composition', '🤖 Pregătesc compoziția...', 10);
     await engine.init('blank');
     // The whole source video is not offered to the composition, only its chosen moments.
     let projectAssets = (options.version ? await materializeVersionAssets(options.version, workDir) : [])
       .filter(asset => !summary || asset.id !== options.sourceVideo.assetId);
-    await updateProgress(videoId, 'composition_ai', '🤖 Conținut generat cu AI', 15);
+    if (!agent) await updateProgress(videoId, 'composition_ai', `📚 ${projectAssets.length} materiale disponibile pentru compoziție`, 12);
 
     // ── Stock video search (optional) ──
     let stockVideos = [];
@@ -1061,7 +1068,12 @@ async function generateInBackground(videoId, prompt, options) {
 
     const look = findDirection(options.artDirection);
     if (look) await updateDebug(videoId, { art_direction: look.label });
-    compositionOptions.onThree = three => three.use3d ? updateDebug(videoId, { three_skills: three.skills }) : undefined;
+    const writing = three3d => updateProgress(videoId, 'composition_ai', `✍️ AI (${COMPOSER_MODEL}) scrie compoziția de ${duration} s${three3d ? ' cu scene 3D' : ''}. Durează de obicei 30–120 s.`, 15);
+    compositionOptions.onThree = agent ? undefined : async three => {
+      if (three.use3d) await updateDebug(videoId, { three_skills: three.skills });
+      await writing(three.use3d);
+    };
+    compositionOptions.onRetry = attempt => updateProgress(videoId, 'composition_ai', `⏳ Gemini este ocupat; reîncerc (${attempt + 1} din 3)...`, 16);
     let made = null, html;
     if (agent) {
       const job = options.job || createJob();
@@ -1074,9 +1086,13 @@ async function generateInBackground(videoId, prompt, options) {
       projectAssets = made.assets;
       html = made.html;
       if (made.plan.use3d) await updateDebug(videoId, { three_skills: made.plan.skills });
-    } else html = await composeFromPrompt(enrichedPrompt, compositionOptions);
+    } else {
+      if (compositionOptions.threeD !== 'off') await updateProgress(videoId, 'composition_ai', '🧊 AI stabilește dacă sunt necesare scene 3D...', 13);
+      else await writing(false);
+      html = await composeFromPrompt(enrichedPrompt, compositionOptions);
+    }
     await updateDebug(videoId, { composition_html: html.substring(0, 5000) });
-    await updateProgress(videoId, 'composition_done', '✅ Conținut generat', 30);
+    await updateProgress(videoId, 'composition_done', `✅ Compoziția primită: ${countScenes(html)} scene, ${Math.round(html.length / 1000)} mii de caractere`, 30);
 
     // Inject Google Fonts links and favicon into <head> before writing
     let injectedHtml = html;

@@ -37,14 +37,26 @@ export function unsafeScripts(html) {
 
 /** The text a viewer can read in one scene. */
 const textsOf = scene => scene.texts.map(text => text.value.trim()).filter(Boolean);
+// Letters and digits only, so case, punctuation and line breaks do not matter.
+const plain = value => String(value).normalize('NFC').toLocaleLowerCase('ro').replace(/[^\p{L}\p{N}]+/gu, '');
+
+/** Whether `fragment` is part of a planned text, or planned texts put together. */
+function wasPlanned(fragment, planned) {
+  const value = plain(fragment);
+  if (!value || planned.some(text => text.includes(value))) return true;
+  let rest = value;
+  for (const text of planned) if (text.length > 2) rest = rest.split(text).join('');
+  return !rest;
+}
 
 /**
  * `required` and `allowed` are material paths (`media/…`): all of the first must
  * appear, and with `allowed` nothing else from `media/`. `textFree` lists the
- * scenes (counted from 0) that must show no text. `duration` is the length asked
- * for. `runtime` plays the composition when it uses 3D.
+ * scenes (counted from 0) that must show no text, and `texts` the only words the
+ * video may show. `duration` is the length asked for. `runtime` plays the
+ * composition when it uses 3D.
  */
-export async function validateComposition({ engine, required = [], allowed = null, textFree = [], duration = null, scenes = null, runtime = true }) {
+export async function validateComposition({ engine, required = [], allowed = null, textFree = [], texts = null, duration = null, scenes = null, runtime = true }) {
   const file = path.join(engine.workDir, 'index.html');
   const html = await fs.readFile(file, 'utf8');
   const problems = [...unsafeScripts(html)];
@@ -65,8 +77,14 @@ export async function validateComposition({ engine, required = [], allowed = nul
   if (scenes && described.scenes.length !== scenes) problems.push(problem('scene_count', `The video has ${described.scenes.length} scenes; the plan has ${scenes}.`));
   for (const index of textFree) {
     const scene = described.scenes[index];
-    const texts = scene ? textsOf(scene) : [];
-    if (texts.length) problems.push(problem('text_in_text_free_scene', `Scene ${index + 1} (id "${scene.id}") must show no text at all, but it contains: ${texts.join(' | ').slice(0, 200)}. Remove every text element from it.`));
+    const shown = scene ? textsOf(scene) : [];
+    if (shown.length) problems.push(problem('text_in_text_free_scene', `Scene ${index + 1} (id "${scene.id}") must show no text at all, but it contains: ${shown.join(' | ').slice(0, 200)}. Remove every text element from it.`));
+  }
+  if (texts) {
+    const planned = texts.map(plain).filter(Boolean).sort((a, b) => b.length - a.length);
+    const extra = described.scenes.flatMap((scene, index) => textFree.includes(index) ? []
+      : textsOf(scene).filter(value => !wasPlanned(value, planned)).map(value => `scene ${index + 1}: ${JSON.stringify(value.slice(0, 60))}`));
+    if (extra.length) problems.push(problem('unplanned_text', `These texts are not in the plan: ${extra.slice(0, 20).join(', ')}. Remove them, with the elements that held them; add no labels, numbers, dates or captions of your own.`));
   }
   if (duration) {
     const actual = readCompositionDuration(html);

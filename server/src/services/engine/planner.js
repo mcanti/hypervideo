@@ -4,6 +4,7 @@
  */
 import { SKILLS, threeMode } from '../three-skills.js';
 import { runTools } from './runner.js';
+import { describeCall } from './trace.js';
 import { engineModels, userInput } from './gemini.js';
 
 const TURNS = 8, MAX_SCENES = 20, MAX_BRIEF = 60000;
@@ -11,7 +12,8 @@ const RULES = `You plan a short video (animated HTML motion graphics with option
 - Follow the request precisely: counts, order, which materials, which scenes have no text. When it asks for an exact number of materials in a scene, list exactly that many for it and record the number in exact_counts.
 - Materials: use only ids returned by the tools or listed below. Choose by name; when the choice depends on what a picture shows, look with view_materials first. Use a material only where it helps; a video does not have to use them all.
 - New footage: search_stock only when it is allowed and clearly makes the video better or the request asks for it. Look at the pictures before choosing and take only what fits.
-- Facts: say only what the request and the materials say. Do not invent offers, prices, anything free, durations, deadlines, guarantees, results, figures, testimonials or features.
+- Facts: say only what the request and the materials say. Do not invent offers, prices, anything free, durations, deadlines, guarantees, availability, dates, editions, results, figures, testimonials or features.
+- "text" is the complete list of what a scene shows in words, including every label, button and caption; the writer may add nothing. Leave out decorative captions, scene numbers and status lines.
 - Language: on-screen text is in the language the request asks for; if it names none, in the language it is written in.
 - Scene durations add up to the video's duration. Describe each scene's look and motion concretely and make the scenes differ from one another.
 - End by calling submit_plan. If it answers with an error, correct the plan and submit it again.`;
@@ -36,8 +38,20 @@ function planSchema({ surprise, narration }) {
   } };
 }
 
+// Large numbers, shares and prices are claims; small ones may count steps or scenes.
+const CLAIM = /\d+(?:[.,]\d+)?\s*(?:%|€|\$|lei\b|ron\b|eur\b)|\d{2,}/gi;
+const PROMISE = /(?<!\p{L})(garant|guarant|gratui|gratis|nelimitat|unlimited|free(?!\p{L}))\p{L}*/giu;
+const squeezed = value => value.replace(/\s+/g, '').toLowerCase();
+
+/** Figures and promises in `text` that the request never mentions. */
+export function inventedClaims(text, request) {
+  const asked = squeezed(request);
+  return [...[...String(text).matchAll(CLAIM)].map(match => [match[0], match[0]]), ...[...String(text).matchAll(PROMISE)].map(match => [match[0], match[1]])]
+    .filter(([, stem]) => !asked.includes(squeezed(stem))).map(([claim]) => claim);
+}
+
 /** What is wrong with a submitted plan, apart from downloading what it names. */
-function planErrors(plan, { session, duration, required }) {
+function planErrors(plan, { session, duration, required, request }) {
   const errors = [], { scenes } = plan;
   if (!scenes.length || scenes.length > MAX_SCENES) return [`Give between 1 and ${MAX_SCENES} scenes.`];
   const sum = scenes.reduce((total, scene) => total + scene.duration, 0);
@@ -47,6 +61,8 @@ function planErrors(plan, { session, duration, required }) {
   try { session.known(chosen); } catch (err) { return [...errors, err.message]; }
   for (const [index, scene] of scenes.entries()) {
     if (scene.text_free && scene.text.some(text => text.trim())) errors.push(`Scene ${index + 1} is text free but lists text.`);
+    const invented = scene.text.flatMap(text => inventedClaims(text, request));
+    if (invented.length) errors.push(`Scene ${index + 1} shows figures or promises the request does not give (${invented.join(', ')}). Remove them; do not replace them with other claims.`);
     const sound = scene.materials.filter(id => session.kind(id) === 'audio');
     if (sound.length) errors.push(`Scene ${index + 1} lists sounds (${sound.join(', ')}) as pictures; put them in "audio".`);
   }
@@ -62,13 +78,13 @@ function planErrors(plan, { session, duration, required }) {
 }
 
 /** On the last turn the plan is taken as far as it can be used. */
-function salvage(plan, { session, duration }) {
+function salvage(plan, { session, duration, request }) {
   const scenes = plan.scenes.slice(0, MAX_SCENES);
   const lengths = scenes.map(scene => scene.duration > 0 ? scene.duration : 1), sum = lengths.reduce((a, b) => a + b, 0);
   const usable = (id, sound) => { try { session.known([id]); } catch { return false; } return (session.kind(id) === 'audio') === sound; };
   return { ...plan, audio: (plan.audio || []).filter(id => usable(id, true)),
     scenes: scenes.map((scene, index) => ({ ...scene, duration: Math.round(lengths[index] * duration / sum * 1000) / 1000,
-      text: scene.text_free ? [] : scene.text, materials: scene.materials.filter(id => usable(id, false)) })) };
+      text: scene.text_free ? [] : scene.text.filter(text => !inventedClaims(text, request).length), materials: scene.materials.filter(id => usable(id, false)) })) };
 }
 
 /**
@@ -85,11 +101,14 @@ export async function planVideo({ session, request, duration, threeD = 'auto', r
     run: async (input, turn) => {
       if (!input.scenes.length) throw new Error('Give at least one scene.');
       let plan = input;
-      const errors = planErrors(plan, { session, duration, required });
+      const errors = planErrors(plan, { session, duration, required, request });
       if (surprise && !(plan.concept?.trim() && plan.brief?.trim())) errors.push('Give the concept and the complete new brief.');
       if (errors.length) {
-        if (!turn?.last || (surprise && !plan.brief?.trim())) throw new Error(errors.join(' '));
-        plan = salvage(plan, { session, duration });
+        if (!turn?.last || (surprise && !plan.brief?.trim())) {
+          await onProgress?.(`↩️ Plan de refăcut: ${errors[0]}`);
+          throw new Error(errors.join(' '));
+        }
+        plan = salvage(plan, { session, duration, request });
         notes = errors;
       }
       const entries = new Map();
@@ -114,6 +133,8 @@ export async function planVideo({ session, request, duration, threeD = 'auto', r
         ...(surprise ? { concept: plan.concept.trim().slice(0, 150), intent: String(plan.intent || '').slice(0, 600), changes: String(plan.changes || '').slice(0, 1200),
           brief: plan.brief.trim().slice(0, MAX_BRIEF), narration: narration ? String(plan.narration || '').trim().slice(0, 3000) : '' } : {}),
       };
+      if (job.trace) job.trace.plan = { ...done, scenes: done.scenes.map(scene => ({ ...scene, assets: scene.assets.map(asset => asset.name) })), audio: done.audio.map(asset => asset.name) };
+      await onProgress?.(`✅ Plan acceptat: ${done.scenes.length} scene, ${planAssets(done).length} materiale`);
       return { text: 'Plan accepted.', done };
     },
   };
@@ -122,7 +143,9 @@ export async function planVideo({ session, request, duration, threeD = 'auto', r
   const three = mode === 'off' ? 'Real 3D is turned off.' : mode === 'on' ? 'The person asked for real 3D (Three.js): plan it.' : 'Use real 3D only if the request calls for it.';
   const text = `${request}\n\n---\nDuration: exactly ${duration} seconds. ${three}\n\n${session.overview()}\n${session.stockNote()}${required.length ? `\nThese materials must appear in the video: ${required.join(', ')}.` : ''}`;
   const { value } = await runTools({ phase: 'plan', model: engineModels().planner, system: surprise ? `${RULES}\n\n${SURPRISE_RULES}` : RULES, input: [userInput(text)],
-    tools: { ...looking, submit_plan: submit }, finish: 'submit_plan', maxTurns: TURNS, ...job, timeoutMs: 180_000, onCall: name => name === 'submit_plan' ? onProgress?.('🗺️ Verific planul...') : undefined });
+    tools: { ...looking, submit_plan: submit }, finish: 'submit_plan', maxTurns: TURNS, ...job, timeoutMs: 180_000,
+    onTurn: turn => onProgress?.(turn === 1 ? `🗺️ AI (${engineModels().planner}) planifică scenele...` : `🤔 AI continuă planificarea (pasul ${turn})...`),
+    onCall: (name, args) => { const message = describeCall(name, args); return message ? onProgress?.(message) : undefined; } });
   return value;
 }
 
@@ -138,7 +161,7 @@ export function planSection(plan) {
     return [`### Scene ${index + 1}: id "scene-${index}", data-start="${from}", data-duration="${scene.duration}"${scene.title ? ` — ${scene.title}` : ''}`,
       `Look and motion: ${scene.visual}`,
       scene.textFree ? 'NO TEXT AT ALL in this scene: no headline, label, number, counter or letter in any element or drawing.'
-        : scene.text.length ? `On-screen text, exactly:\n${scene.text.map(text => `- ${JSON.stringify(text)}`).join('\n')}` : 'On-screen text: none required; add none that says anything new.',
+        : scene.text.length ? `On-screen text, exactly these strings and nothing else (no other label, number, date or caption, even as decoration):\n${scene.text.map(text => `- ${JSON.stringify(text)}`).join('\n')}` : 'On-screen text: none. Add no words, labels or numbers.',
       scene.assets.length ? `Materials, every one clearly visible:\n${scene.assets.map(asset => `- ${asset.name} (${asset.kind}): ${asset.path}`).join('\n')}` : 'No materials.'].join('\n');
   });
   const sound = plan.audio.length ? `\n\nSound:\n${plan.audio.map(asset => `- ${asset.name}: ${asset.path}`).join('\n')}` : '';

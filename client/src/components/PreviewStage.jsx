@@ -3,12 +3,12 @@ import { AlertCircle, Check, Copy, Download, ExternalLink, Film, Loader, Monitor
 import { useTranslation } from '../i18n/useTranslation.jsx';
 import RenderButton from './RenderButton.jsx';
 import AiReport from './AiReport.jsx';
+import GenerationProgress from './GenerationProgress.jsx';
 import styles from './PreviewStage.module.css';
 
 const fmtTime = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const SAFE_MARGIN = 0.1;
 const WARNING_LABELS = { audio: 'preview.audio_missing', '3d': 'preview.three_problem', render: 'preview.render_failed', materials: 'preview.materials_problem', quality: 'preview.quality_problem' };
-const PROGRESS_LABELS = { fetching_website: 'progress.extracting', generating_composition: 'progress.generating_content', generating_audio: 'progress.generating_audio' };
 
 /** True when visible text crosses the safe-area guide inside the composition. */
 function textOutsideSafeArea(player) {
@@ -144,12 +144,9 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
       <div className={styles.viewport}>
         {mode === 'idle' && <div className={styles.placeholder}><Monitor size={34} /><p>Previzualizarea apare aici după generare.</p></div>}
         {mode === 'loading' && <div className={styles.placeholder} role="status"><Loader size={28} className={styles.spin} /><p>Se încarcă…</p></div>}
-        {(mode === 'generating' || mode === 'rendering') && <div className={styles.placeholder} role="status">
-          <Loader size={32} className={styles.spin} />
-          <p>{mode === 'rendering' ? progress?.message || t('preview.rendering') : PROGRESS_LABELS[progress?.step] ? t(PROGRESS_LABELS[progress.step]) : progress?.message || t('progress.waiting')}</p>
-          <progress max="100" value={progress?.pct || 0} aria-label="Progres" />
-          {mode === 'rendering' && <small>{progress?.pct || 0}% · Poți închide pagina: randarea continuă pe server.</small>}
-        </div>}
+        {(mode === 'generating' || mode === 'rendering') && <GenerationProgress progress={progress}
+          fallback={mode === 'rendering' ? t('preview.rendering') : t('progress.waiting')}
+          note={mode === 'rendering' ? `${progress?.pct || 0}% · Poți închide pagina: randarea continuă pe server.` : 'Poți închide pagina: generarea continuă pe server.'} />}
         {mode === 'error' && <div className={styles.placeholder} role="alert"><AlertCircle size={30} /><p>{status?.error || t('error.generation_failed')}</p></div>}
         {hasPreview && <div className={styles.frame} style={{ '--ratio': frame.width / frame.height }}>
           {isComposition

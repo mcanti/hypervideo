@@ -11,6 +11,7 @@ import { readCompositionDuration } from '../composition-duration.js';
 import { describeScenes } from '../scene-editor.js';
 import { threeEditGuide } from '../three-skills.js';
 import { runTools } from './runner.js';
+import { describeCall } from './trace.js';
 import { engineModels, userInput } from './gemini.js';
 import { finalizeComposition, isCompleteComposition } from './finalize.js';
 import { validateComposition, describeProblems } from './validate.js';
@@ -98,7 +99,7 @@ export async function editComposition({ engine, session, request, context = '', 
   const settled = settle(original);
   const check = (options = {}) => validateComposition({ engine, ...constraints, ...options });
   // When correcting a new composition every problem counts.
-  const known = new Set(fix ? [] : (await check({ runtime: false, required: [], textFree: [], duration: null, scenes: null })).problems.map(keyOfProblem));
+  const known = new Set(fix ? [] : (await check({ runtime: false, required: [], textFree: [], texts: null, duration: null, scenes: null })).problems.map(keyOfProblem));
   const state = { edits: 0, rewritten: false, attempts: 0 };
   const asked = { required: [], textFree: [] };
   let best = null;
@@ -149,7 +150,9 @@ export async function editComposition({ engine, session, request, context = '', 
   const content = [{ type: 'text', text: `${context}${session ? `\n\n${session.overview()}\n${session.stockNote()}` : ''}${already}\n\nRequest:\n${request}\n\nComposition:\n${original}` },
     ...images.map(image => ({ type: 'image', mime_type: 'image/jpeg', data: image.toString('base64') }))];
   try {
-    await runTools({ phase, model: engineModels().planner, system: guide ? `${RULES}\n\n${guide}` : RULES, input: [userInput(content)], tools, finish: 'finish', maxTurns: TURNS, signal, meter, trace, timeoutMs: 240_000 });
+    await runTools({ phase, model: engineModels().planner, system: guide ? `${RULES}\n\n${guide}` : RULES, input: [userInput(content)], tools, finish: 'finish', maxTurns: TURNS, signal, meter, trace, timeoutMs: 240_000,
+      onTurn: turn => onProgress?.(turn === 1 ? '🤔 AI citește compoziția și cererea...' : `🤔 AI hotărăște pasul următor (pasul ${turn})...`),
+      onCall: (name, args) => { const message = describeCall(name, args); return message ? onProgress?.(message) : undefined; } });
   } catch (err) {
     // Work that was never offered as finished may be half done; it is not kept.
     if (!best) { await fs.writeFile(file, original); throw err; }

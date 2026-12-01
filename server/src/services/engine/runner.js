@@ -29,11 +29,12 @@ export function schemaError(schema, value, name = 'arguments') {
  * `{ text?, image?, done? }`. The `finish` tool is the only one left on the last
  * turn. Returns `{ value, turns }` with what `done` carried.
  */
-export async function runTools({ phase, model, system, input, tools, finish, maxTurns = 8, signal, meter, trace, thinking, timeoutMs, onCall }) {
+export async function runTools({ phase, model, system, input, tools, finish, maxTurns = 8, signal, meter, trace, thinking, timeoutMs, onCall, onTurn }) {
   const history = Array.isArray(input) ? [...input] : [userInput(input)];
   const declarations = Object.entries(tools).map(([name, { description, parameters }]) => ({ type: 'function', name, description, parameters }));
   for (let turn = 1; turn <= maxTurns; turn++) {
     const last = turn === maxTurns || !!meter?.near?.();
+    await onTurn?.(turn);
     const answer = await interact({ model, system, input: history, tools: declarations, signal, meter, thinking, timeoutMs,
       toolChoice: last ? { allowed_tools: { mode: 'any', tools: [finish] } } : 'any' });
     history.push(...answer.steps);
