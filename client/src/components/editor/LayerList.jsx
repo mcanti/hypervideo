@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Box, Film, Image, Layers, Shapes, Square, Type, Code2, Trash2, GripVertical } from 'lucide-react';
 import AddElementMenu from './AddElementMenu.jsx';
+import { materialOf } from './materials.js';
 import styles from './Editor.module.css';
 
 const ICONS = { scene: Layers, text: Type, image: Image, video: Film, canvas: Box, shape: Shapes, box: Square };
@@ -50,6 +51,8 @@ export default function SceneElements({ items, selectedId, sceneId, assets, canD
     <ul className={styles.tree} aria-label="Elementele scenei">
       {items.map(item => {
         const Icon = ICONS[item.kind] || Square;
+        // Materials are known by their names, not by the files the composition holds.
+        const label = materialOf(assets, item.src)?.name || item.label;
         return <li key={item.id}><button type="button" aria-pressed={item.id === selectedId} style={{ paddingLeft: 8 + item.depth * 14 }}
           className={drop?.targetId === item.id ? styles[`drop-${drop.position}`] : undefined} draggable={!!item.movable} data-dragged={dragged === item.id || undefined}
           title={item.movable ? 'Trage sau folosește Alt + săgeți' : undefined}
@@ -70,7 +73,7 @@ export default function SceneElements({ items, selectedId, sceneId, assets, canD
           }}
           onDrop={event => { event.preventDefault(); const next = dragged && placeOn(event, item); if (next) onMove(dragged, next.targetId, next.position); finish(); }}
           onDragEnd={finish}>
-          <Icon size={13} /><span>{item.label}</span>{item.movable && <GripVertical size={12} className={styles.handleIcon} />}</button></li>;
+          <Icon size={13} /><span>{label}</span>{item.movable && <GripVertical size={12} className={styles.handleIcon} />}</button></li>;
       })}
     </ul>
     <div className={styles.sceneActions}>

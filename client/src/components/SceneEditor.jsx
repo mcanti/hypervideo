@@ -11,7 +11,7 @@ import PreviewPlayer from './editor/PreviewPlayer.jsx';
 import StageOverlay from './editor/StageOverlay.jsx';
 import useElementEdits, { deletedScenes, newElementId, pendingStyle, pendingText } from './editor/useElementEdits.js';
 import { showStyles } from './editor/liveStyles.js';
-import { placementFor, stackingOf, textColorOn } from './editor/previewDom.js';
+import { momentShowing, placementFor, stackingOf, textColorOn } from './editor/previewDom.js';
 import { pair, parsePair } from './editor/geometry.js';
 import { anchorAt, fittedDurations, isFresh, openScript, placeLines, scriptPayload, scriptSignature, signature, voiceOf } from './narrationLines.js';
 
@@ -173,9 +173,18 @@ export default function SceneEditor({ videoId, initialSceneId, focusNarration = 
     const sceneId = Object.keys(elements).find(key => elements[key].some(item => item.id === id));
     setLineId(null); setElementId(id); setPlaying(false); player?.pause?.();
     const block = blocks.find(item => item.id === sceneId);
-    if (block && (sceneId !== selectedId || timeRef.current < block.start || timeRef.current > block.start + Number(block.duration))) showScene(block);
+    if (!block) return;
+    if (sceneId !== selectedId || timeRef.current < block.start || timeRef.current > block.start + Number(block.duration)) showScene(block);
+    reveal(id, block);
   };
-  const change = op => { setError(''); edits.push(op); };
+  // An element may show only for a moment, like one picture of a collage: go there.
+  const reveal = (id, block = blocks.find(item => elements[item.id]?.some(element => element.id === id))) => {
+    if (!block || elements[block.id]?.[0]?.id === id) return;
+    const at = momentShowing(player, id, block.start, block.start + Number(block.duration), timeRef.current);
+    // Looking for the moment moved the animations, so the player is set again either way.
+    seek(at ?? timeRef.current);
+  };
+  const change = op => { setError(''); edits.push(op); if (op.type === 'setSource') reveal(op.id); };
   const addElement = spec => {
     const newId = newElementId(), scene = elements[selectedId]?.[0];
     // New text takes a colour that can be read on this scene.

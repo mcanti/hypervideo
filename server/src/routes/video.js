@@ -16,7 +16,7 @@ import { projectDir, studioRead, studioRoot, isLinkAsset } from '../services/stu
 import { adjustComposition } from '../services/composition-adjust.js';
 import { verifyThree } from '../services/three-check.js';
 import { annotate } from '../services/element-editor.js';
-import { prepareComposition, withPreviewRuntime, previewPage } from '../services/composition-prepare.js';
+import { prepareComposition, withPreviewRuntime, previewPage, COMPOSITION_POLICY } from '../services/composition-prepare.js';
 import { repairComposition } from '../services/composition-repair.js';
 import { stripWatermark } from '../services/watermark.js';
 import { videoChanges } from '../services/video-events.js';
@@ -26,6 +26,17 @@ import { describeScenes } from '../services/scene-editor.js';
 import { videoFileName } from '../services/download-name.js';
 import { renderOptions, resolutionPreset } from '../services/render-options.js';
 import { chooseDirection, findDirection } from '../services/art-direction.js';
+import { materialsForBrief } from '../services/brief-materials.js';
+import { repairMissingMedia } from '../services/composition-media.js';
+import { correctComposition } from '../services/engine/repair.js';
+import { createJob, useTools } from '../services/engine/job.js';
+import { adjustWithTools } from '../services/engine/adjust.js';
+import { composeWithTools, checkAndFix } from '../services/engine/generate.js';
+import { planSurpriseWithTools, briefWithMaterials } from '../services/engine/surprise.js';
+import { validateComposition } from '../services/engine/validate.js';
+import { visualCheck } from '../services/engine/visual.js';
+import { readSettings } from '../services/settings-store.js';
+import { publicAddress, downloadMedia } from '../services/media-import.js';
 import { findVideoLink, findVideoAsset, findLinkAsset, asksForSummary, withoutVideoLinks, analysisChoices } from '../services/source-video.js';
 import { videoInfo } from '../services/youtube-assets.js';
 import { prepareSummary, summaryPrompt } from '../services/source-summary.js';
@@ -143,6 +154,92 @@ async function sourceVideoOf(prompt, projectId) {
   return null;
 }
 
+const orientationOf = (width, height) => !width || !height ? '' : width > height ? 'landscape' : width < height ? 'portrait' : 'square';
+
+/**
+ * Materials a brief or an adjustment asks for in words, and those it asks to be
+ * searched: they join the version. A failure here only leaves a warning.
+ */
+async function addBriefMaterials(videoId, version, text, orientation, pct) {
+  await updateProgress(videoId, 'choosing_materials', '🗂️ Se aleg materialele cerute...', pct);
+  try {
+    const { assets, found, problems } = await materialsForBrief({ projectId: version.projectId, brief: text, skip: version.assets.map(asset => asset.id), orientation,
+      onSearch: searches => updateProgress(videoId, 'searching_materials', `🔎 Caut pe Pexels: ${searches.map(item => item.query).join(', ')}`.slice(0, 200), pct + 1) });
+    const wanted = [...assets.map(asset => ({ id: asset.id, name: asset.name })), ...found.map(({ asset, purpose }) => ({ id: asset.id, name: asset.name, purpose }))];
+    const next = wanted.length ? await reviseVersion(version, { assetIds: wanted.map(item => item.id) }) : version;
+    if (wanted.length || problems.length) await updateDebug(videoId, { brief_materials: { project: assets.map(asset => asset.name), stock: found.map(entry => entry.asset.name) } });
+    return { version: next, wanted, problems: [...problems] };
+  } catch (e) {
+    console.warn('[materials] could not choose:', e.message);
+    return { version, wanted: [], problems: [`Materialele cerute nu au putut fi alese: ${e.message.slice(0, 200)}`] };
+  }
+}
+
+/** Tell the model which paths the asked materials have. */
+function materialsSection(wanted, assets) {
+  const lines = wanted.map(item => ({ ...item, asset: assets.find(asset => asset.id === item.id) })).filter(item => item.asset)
+    .map(({ asset, purpose }) => `- ${asset.name} (${asset.kind}): ${asset.path}${purpose ? ` — ${purpose}` : ''}`);
+  return lines.length ? `\n\n## Materials chosen for this request\nThe request asks for these ${lines.length} materials. Show every one of them, each clearly visible:\n${lines.join('\n')}` : '';
+}
+
+function unusedProblem(left, wanted) {
+  const unused = (left || []).filter(asset => wanted.some(item => item.id === asset.id));
+  return unused.length ? [`${unused.length} materiale cerute nu au ajuns în video: ${unused.map(asset => asset.name).join(', ')}`.slice(0, 600)] : [];
+}
+
+/** The look at the frames is optional: it is turned on in the general settings. */
+async function lookIfAsked(videoId, options, pct) {
+  const enabled = await readSettings().then(settings => settings.ai.visualCheck, () => false);
+  return enabled ? visualCheck({ ...options, onProgress: message => updateProgress(videoId, 'ai_working', message.slice(0, 200), pct) }) : options.problems;
+}
+
+/** Narration lengthens scenes, so the result is checked once more before it is reported. */
+async function reportJob(videoId, engine, made, problems) {
+  try {
+    const { required, allowed, textFree, scenes } = made.constraints;
+    const final = (await validateComposition({ engine, required, allowed, textFree, scenes, runtime: false })).problems;
+    const all = [...new Map([...problems.filter(item => item.code === 'runtime_error'), ...final].map(item => [item.message, item])).values()];
+    const left = [...made.plan.notes, ...all.map(item => item.message)];
+    await updateDebug(videoId, { ai: await made.job.close(made.version, all), ...(left.length ? { quality_error: left.join(' · ').slice(0, 600) } : {}) });
+  } catch (err) { console.warn('[engine] the result could not be reported:', err.message); }
+}
+
+/** The adjustment made with tools; what could not be fixed is shown as warnings. */
+async function adjustAgent(videoId, { engine, original, version, parentVersion, orientation }) {
+  const job = createJob();
+  const recap = await sourceVideoOf(parentVersion.prompt, version.projectId).then(Boolean, () => true);
+  await updateProgress(videoId, 'ai_working', 'Se aplică ajustarea...', 10);
+  let pct = 10;
+  const result = await adjustWithTools({ engine, original, version, parentVersion, orientation, recap, job,
+    onProgress: message => updateProgress(videoId, 'ai_working', message.slice(0, 200), pct = Math.min(30, pct + 2)) });
+  const problems = result.changed ? await lookIfAsked(videoId, { engine, problems: result.problems, job }, 32) : result.problems;
+  const left = problems.map(item => item.message);
+  if (!result.changed) left.unshift(`Compoziția nu a fost modificată${result.summary ? `: ${result.summary}` : '.'}`);
+  await updateDebug(videoId, { ai: { ...await job.close(result.version, problems), summary: result.summary }, ...(left.length ? { quality_error: left.join(' · ').slice(0, 600) } : {}) });
+  return result.version;
+}
+
+/** What the validator finds goes back to the model once; what stays is shown. */
+async function checkQuality(videoId, engine, prompt, assets, pct) {
+  try {
+    const left = await correctComposition({ engine, prompt, assets,
+      onStart: () => updateProgress(videoId, 'fixing', '🛠️ Se corectează problemele găsite...', pct) });
+    if (left.length) await updateDebug(videoId, { quality_error: left.map(item => item.message).join(' · ').slice(0, 600) });
+  } catch (err) { console.warn('[quality] check failed:', err.message); }
+}
+
+/** Files the composition names but does not have are replaced, or reported. */
+async function checkMedia(videoId, workDir, prompt, assets, pct) {
+  try {
+    const left = await repairMissingMedia({ file: path.join(workDir, 'index.html'), prompt, assets,
+      onRetry: () => updateProgress(videoId, 'placing_materials', '🖼️ Se înlocuiesc fișierele care lipsesc...', pct) });
+    return left.length ? [`${left.length} fișiere din video nu există și vor apărea goale: ${left.join(', ')}`.slice(0, 600)] : [];
+  } catch (e) {
+    console.warn('[materials] could not check the media:', e.message);
+    return [`Nu s-au putut înlocui fișierele lipsă: ${e.message.slice(0, 200)}`];
+  }
+}
+
 /** YouTube materials of a project. They have no file, so versions do not list them. */
 const linkedVideos = projectId => studioRead(data => data.assets.filter(asset => asset.projectId === projectId && isLinkAsset(asset)));
 
@@ -211,7 +308,7 @@ router.post('/generate', rateLimitGenerate, async (req, res) => {
     await saveAndClose(db);
     pendingVersion = null;
 
-    void runQueued(videoId, () => generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, sourceVideo: sourceVideo && { ...sourceVideo, ...choices }, tts_voice: voiceName, version }));
+    void runQueued(videoId, () => generateInBackground(videoId, prompt, { ...options, duration, audioPrompt, sourceUrl, sourceVideo: sourceVideo && { ...sourceVideo, ...choices }, tts_voice: voiceName, version, chooseMaterials: true }));
 
     res.status(202).json({
       videoId,
@@ -262,13 +359,34 @@ async function adjustInBackground(videoId, parent, parentVersion, version) {
     await updateProgress(videoId, 'initializing', 'Se pregătește o versiune nouă...', 5);
     await fs.mkdir(path.dirname(workDir), {recursive:true});
     await fs.cp(parent.composition_path, workDir, {recursive:true, errorOnExist:true});
-    const assets = await materializeVersionAssets(version, workDir);
     const original = stripWatermark(await fs.readFile(path.join(workDir, 'index.html'), 'utf8'));
-    await updateProgress(videoId, 'generating_composition', 'Se aplică ajustarea...', 15);
-    const revised = await adjustComposition({ html: original, prompt: resolveMentions(parentVersion.prompt, assets), instruction: resolveMentions(version.instruction, assets), assets, threeMode: version.settings?.threeD });
-    await fs.writeFile(path.join(workDir, 'index.html'), repairComposition(normalizeCompositionDuration(revised, undefined, readCompositionDuration(original))), 'utf8');
+    const frame = describeScenes(original);
     const engine = new HyperFramesEngine(workDir);
+    if (useTools('ADJUST')) {
+      version = await adjustAgent(videoId, { engine, original, version, parentVersion, orientation: orientationOf(frame.width, frame.height) });
+    } else {
+    // Materials the adjustment asks for in words join the version before it is applied.
+    const asked = await addBriefMaterials(videoId, version, version.instruction, orientationOf(frame.width, frame.height), 8);
+    version = asked.version;
+    const problems = asked.problems;
+    const assets = await materializeVersionAssets(version, workDir);
+    await updateProgress(videoId, 'generating_composition', 'Se aplică ajustarea...', 15);
+    const instruction = resolveMentions(version.instruction, assets) + materialsSection(asked.wanted, assets);
+    const revised = await adjustComposition({ html: original, prompt: resolveMentions(parentVersion.prompt, assets), instruction, assets, threeMode: version.settings?.threeD });
+    const file = path.join(workDir, 'index.html');
+    await fs.writeFile(file, repairComposition(normalizeCompositionDuration(revised, undefined, readCompositionDuration(original))), 'utf8');
+    if (asked.wanted.length) {
+      try {
+        const left = await useMaterials({ file, prompt: instruction, assets, required: assets.filter(asset => asked.wanted.some(item => item.id === asset.id)),
+          onRetry: () => updateProgress(videoId, 'placing_materials', '🎞️ Se adaugă materialele cerute în scene...', 22) });
+        problems.push(...unusedProblem(left, asked.wanted));
+      } catch (e) { console.warn('[adjust] Could not place the asked materials:', e.message); }
+    }
+    problems.push(...await checkMedia(videoId, workDir, instruction, assets, 24));
+    if (problems.length) await updateDebug(videoId, { materials_error: problems.join(' · ') });
     await checkThree(videoId, engine, resolveMentions(parentVersion.prompt, assets), assets, 25);
+    await checkQuality(videoId, engine, instruction, assets, 30);
+    }
     await updateProgress(videoId, 'updating_brief', 'Se actualizează brief-ul versiunii...', 35);
     let brief;
     try { brief = await rewriteBrief({ brief: parentVersion.prompt, instruction: version.instruction, assets: [...version.assets, ...await linkedVideos(version.projectId)] }); }
@@ -285,6 +403,7 @@ async function adjustInBackground(videoId, parent, parentVersion, version) {
     }
     const lint = await engine.lint();
     await updateDebug(videoId, { lint, parentVideoId:parent.id, parentVersionId:parentVersion.id });
+
     const db = await getDb();
     const progress = JSON.stringify({ step:'composition_ready', message:'Versiune pregătită pentru previzualizare', pct:45 });
     const parentTts = parent.tts_path ? path.relative(parent.composition_path, parent.tts_path) : null;
@@ -326,6 +445,20 @@ router.post('/:id/surprise', rateLimitGenerate, async (req, res) => {
   }
 });
 
+/** The new concept brings its own look; only a direction picked by the person stays. */
+const surpriseSettings = (settings, { duration, composition, useAudio, narration }) => ({ ...settings, duration, width: composition.width, height: composition.height, useAudio, audioPrompt: narration,
+  artDirection: chooseDirection({ style: settings.artStyle, ownLook: true })?.id || null });
+
+/** Record the new concept on the version and its video. */
+async function applySurprise(videoId, version, { brief, next, plan, parentVersion, stock, assetIds = [] }) {
+  const revised = await reviseVersion(version, { prompt: brief, instruction: `Surprinde-mă: ${plan.concept}. ${plan.changes}`, settings: next, assetIds });
+  const db = await getDb();
+  db.run('UPDATE videos SET prompt = ? WHERE id = ?', [brief, videoId]);
+  await saveAndClose(db);
+  await updateDebug(videoId, { surprise: { intent: plan.intent, concept: plan.concept, stock }, parentVersionId: parentVersion.id });
+  return revised;
+}
+
 // Failures before generation are reported by runQueued; generation reports its own.
 async function surpriseInBackground(videoId, parent, parentVersion, version) {
   await updateProgress(videoId, 'surprise_analysis', '✨ Analizez scopul videoclipului...', 4);
@@ -335,21 +468,28 @@ async function surpriseInBackground(videoId, parent, parentVersion, version) {
   const duration = Math.min(Math.max(parseInt(settings.duration, 10) || Math.round(composition.duration) || 10, 1), 120);
   const useAudio = !!(settings.useAudio || settings.audioPrompt);
   const direction = [settings.audience && `Audience: ${settings.audience}`, settings.creativeStyle && `Visual style: ${settings.creativeStyle}`, settings.creativeGoal && `Goal: ${settings.creativeGoal}`].filter(Boolean).join('. ');
+  if (useTools('SURPRISE')) {
+    const job = createJob();
+    const recap = await sourceVideoOf(parentVersion.prompt, version.projectId).then(Boolean, () => true);
+    let pct = 5;
+    const planned = await planSurpriseWithTools({ version, brief: direction ? `${parentVersion.prompt}\n\n${direction}` : parentVersion.prompt, composition, duration, narration: useAudio, recap, threeD: settings.threeD, job,
+      onProgress: message => updateProgress(videoId, 'surprise_analysis', message.slice(0, 200), pct = Math.min(9, pct + 1)) });
+    const { plan } = planned;
+    const brief = briefWithMaterials(plan.brief, [...planned.version.assets, ...await linkedVideos(version.projectId)], planned.added);
+    const next = surpriseSettings(settings, { duration, composition, useAudio, narration: plan.narration });
+    const stock = planned.added.filter(entry => entry.asset.stock).map(entry => ({ type: entry.asset.kind, name: entry.asset.name, purpose: entry.purpose }));
+    const revised = await applySurprise(videoId, planned.version, { brief, next, plan, parentVersion, stock });
+    await generateInBackground(videoId, brief, { ...next, quality: parent.quality || 'draft', version: revised, plan, job, tts_voice: parent.tts_voice || 'Kore', voiceName: next.voiceName || parent.tts_voice || 'Kore' });
+    return;
+  }
   const plan = await planSurprise({ brief: direction ? `${parentVersion.prompt}\n\n${direction}` : parentVersion.prompt, scenes: composition.scenes, assets: version.assets, duration,
     width: composition.width, height: composition.height, narration: useAudio, stockAvailable: !!process.env.PEXELS_API_KEY });
   if (plan.stock.length) await updateProgress(videoId, 'surprise_stock', `✨ ${plan.concept}: aleg materiale de pe Pexels...`, 7);
   const orientation = composition.width > composition.height ? 'landscape' : composition.width < composition.height ? 'portrait' : 'square';
   const added = await gatherStock(version.projectId, plan.stock, { concept: `${plan.concept}. ${plan.intent}`, orientation });
   const brief = surpriseBrief(plan.brief, [...version.assets, ...await linkedVideos(version.projectId)], added);
-  // The new concept brings its own look; only a direction picked by the person stays.
-  const next = { ...settings, duration, width: composition.width, height: composition.height, useAudio, audioPrompt: plan.narration,
-    artDirection: chooseDirection({ style: settings.artStyle, ownLook: true })?.id || null };
-  const instruction = `Surprinde-mă: ${plan.concept}. ${plan.changes}`;
-  const revised = await reviseVersion(version, { prompt: brief, instruction, settings: next, assetIds: added.map(entry => entry.asset.id) });
-  const db = await getDb();
-  db.run('UPDATE videos SET prompt = ? WHERE id = ?', [brief, videoId]);
-  await saveAndClose(db);
-  await updateDebug(videoId, { surprise: { intent: plan.intent, concept: plan.concept, stock: plan.stock }, parentVersionId: parentVersion.id });
+  const next = surpriseSettings(settings, { duration, composition, useAudio, narration: plan.narration });
+  const revised = await applySurprise(videoId, version, { brief, next, plan, parentVersion, stock: plan.stock, assetIds: added.map(entry => entry.asset.id) });
   await generateInBackground(videoId, brief, { ...next, quality: parent.quality || 'draft', useStockVideo: false, version: revised, requiredAssetIds: added.map(entry => entry.asset.id), tts_voice: parent.tts_voice || 'Kore', voiceName: next.voiceName || parent.tts_voice || 'Kore' });
   if (!added.length) return;
   // Say which new materials are really on screen.
@@ -400,7 +540,7 @@ function statusPayload(video) {
     compositionUrl: viewable ? `/api/video/${video.id}/composition` : null,
     downloadUrl: video.status === 'ready' ? `/api/video/${video.id}/download` : null,
     error: video.error,
-    warnings: [['render', viewable ? video.error : null], ['audio', debugInfo?.audio_error], ['3d', debugInfo?.three_error]]
+    warnings: [['render', viewable ? video.error : null], ['audio', debugInfo?.audio_error], ['3d', debugInfo?.three_error], ['materials', debugInfo?.materials_error], ['quality', debugInfo?.quality_error]]
       .filter(([, message]) => message).map(([type, message]) => ({ type, message })),
     createdAt: video.created_at,
   };
@@ -499,7 +639,7 @@ router.get('/:id/composition', async (req, res) => {
     // The editor selects elements in the picture by their edit ids.
     const html = withPreviewRuntime(req.query.edit ? annotate(prepared) : prepared);
 
-    res.set('Content-Type', 'text/html');
+    res.set({ 'Content-Type': 'text/html', 'Content-Security-Policy': COMPOSITION_POLICY });
     res.send(html);
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -756,13 +896,11 @@ async function generateInBackground(videoId, prompt, options) {
       await updateProgress(videoId, 'fetching_website', '🌐 Se preia site-ul...', 1);
       let renderedHTML = '';
       try {
-        renderedHTML = await fetchRenderedDOM(options.sourceUrl);
-      } catch {
-        try {
-          const response = await fetch(options.sourceUrl, { signal: AbortSignal.timeout(10000) });
-          renderedHTML = await response.text();
-        } catch {}
-      }
+        // Only public addresses are opened, so a link cannot reach the server's own network.
+        await publicAddress(options.sourceUrl);
+        try { renderedHTML = await fetchRenderedDOM(options.sourceUrl); }
+        catch { renderedHTML = (await downloadMedia(options.sourceUrl, { redirects: 3, accept: 'text/html' })).toString('utf8'); }
+      } catch (e) { console.warn('[generate] Could not read the website:', e.message); }
 
       await updateProgress(videoId, 'extracting_identity', '🎨 Se extrage identitatea vizuală...', 2);
       const tokens = extractBrandTokens(renderedHTML, options.sourceUrl);
@@ -788,10 +926,7 @@ async function generateInBackground(videoId, prompt, options) {
       logoBuffer = null;
       if (tokens.logoUrl) {
         try {
-          const logoResp = await fetch(tokens.logoUrl, { signal: AbortSignal.timeout(10000) });
-          if (logoResp.ok) {
-            logoBuffer = Buffer.from(await logoResp.arrayBuffer());
-          }
+          logoBuffer = await downloadMedia(tokens.logoUrl, { redirects: 3 });
         } catch (e) {
           console.warn('[generate] Could not download site logo:', e.message);
         }
@@ -832,6 +967,15 @@ async function generateInBackground(videoId, prompt, options) {
       await updateDebug(videoId, { source_video: { url: summary.url, title: summary.title, consumption: summary.consumption, moments: summary.moments.map(({ idea, kind, start, end }) => ({ idea, kind, start, end })) } });
     }
 
+    // With tools, the model chooses materials and footage itself while it plans.
+    const agent = !!options.version && (!!options.plan || useTools('GENERATE'));
+    let wanted = [], materialProblems = [];
+    if (!agent && options.chooseMaterials && options.version) {
+      const asked = await addBriefMaterials(videoId, options.version, prompt, orientationOf(options.width, options.height), 6);
+      ({ version: options.version, wanted, problems: materialProblems } = asked);
+      if (wanted.length) options.requiredAssetIds = [...(options.requiredAssetIds || []), ...wanted.map(item => item.id)];
+    }
+
     await updateProgress(videoId, 'initializing', '📁 Se pregătește proiectul...', 8);
     if (!options.version) await fs.mkdir(PROJECTS_DIR, { recursive: true });
 
@@ -859,13 +1003,10 @@ async function generateInBackground(videoId, prompt, options) {
     let faviconPath = null;
     if (fetchedFaviconUrl) {
       try {
-        const faviconResp = await fetch(fetchedFaviconUrl, { signal: AbortSignal.timeout(8000) });
-        if (faviconResp.ok) {
-          const faviconBuffer = Buffer.from(await faviconResp.arrayBuffer());
-          faviconPath = path.join(workDir, 'favicon.ico');
-          await fs.writeFile(faviconPath, faviconBuffer);
-          console.log(`[generate] Favicon saved: ${faviconPath}`);
-        }
+        const faviconBuffer = await downloadMedia(fetchedFaviconUrl, { redirects: 3 });
+        faviconPath = path.join(workDir, 'favicon.ico');
+        await fs.writeFile(faviconPath, faviconBuffer);
+        console.log(`[generate] Favicon saved: ${faviconPath}`);
       } catch (e) {
         console.warn('[generate] Could not download favicon:', e.message);
       }
@@ -874,13 +1015,13 @@ async function generateInBackground(videoId, prompt, options) {
     await updateProgress(videoId, 'generating_composition', '🤖 Se generează conținutul video...', 10);
     await engine.init('blank');
     // The whole source video is not offered to the composition, only its chosen moments.
-    const projectAssets = (options.version ? await materializeVersionAssets(options.version, workDir) : [])
+    let projectAssets = (options.version ? await materializeVersionAssets(options.version, workDir) : [])
       .filter(asset => !summary || asset.id !== options.sourceVideo.assetId);
     await updateProgress(videoId, 'composition_ai', '🤖 Conținut generat cu AI', 15);
 
     // ── Stock video search (optional) ──
     let stockVideos = [];
-    if (options.useStockVideo) {
+    if (!agent && options.useStockVideo) {
       await updateProgress(videoId, 'searching_stock', '🎬 Se caută videouri stock...', 12);
       try {
         const { findStockVideos } = await import('../services/stock-video.js');
@@ -910,6 +1051,7 @@ async function generateInBackground(videoId, prompt, options) {
       compositionOptions.projectAssets = projectAssets;
       enrichedPrompt = resolveMentions(enrichedPrompt, projectAssets);
     }
+    enrichedPrompt += materialsSection(wanted, projectAssets);
     if (brandColors) compositionOptions.brandColors = brandColors;
     if (brandFonts) compositionOptions.brandFonts = brandFonts;
     if (websiteName) compositionOptions.websiteName = websiteName;
@@ -920,7 +1062,19 @@ async function generateInBackground(videoId, prompt, options) {
     const look = findDirection(options.artDirection);
     if (look) await updateDebug(videoId, { art_direction: look.label });
     compositionOptions.onThree = three => three.use3d ? updateDebug(videoId, { three_skills: three.skills }) : undefined;
-    const html = await composeFromPrompt(enrichedPrompt, compositionOptions);
+    let made = null, html;
+    if (agent) {
+      const job = options.job || createJob();
+      let pct = 12;
+      made = await composeWithTools({ version: options.version, prompt: enrichedPrompt, workDir, plan: options.plan, job, recap: !!summary,
+        options: { ...compositionOptions, direction: look?.brief }, required: options.requiredAssetIds || [], exclude: summary && options.sourceVideo.assetId ? [options.sourceVideo.assetId] : [],
+        onProgress: message => updateProgress(videoId, 'ai_working', message.slice(0, 200), pct = Math.min(29, pct + 2)) });
+      made.job = job;
+      options.version = made.version;
+      projectAssets = made.assets;
+      html = made.html;
+      if (made.plan.use3d) await updateDebug(videoId, { three_skills: made.plan.skills });
+    } else html = await composeFromPrompt(enrichedPrompt, compositionOptions);
     await updateDebug(videoId, { composition_html: html.substring(0, 5000) });
     await updateProgress(videoId, 'composition_done', '✅ Conținut generat', 30);
 
@@ -950,15 +1104,26 @@ async function generateInBackground(videoId, prompt, options) {
     await engine.writeComposition(injectedHtml, { duration });
     await updateProgress(videoId, 'writing_composition', '💾 Se salvează...', 33);
 
+    let engineProblems = [];
+    if (made) {
+      engineProblems = await checkAndFix({ engine, constraints: made.constraints, plan: made.plan, job: made.job, threeD: options.threeD,
+        onProgress: message => updateProgress(videoId, 'ai_working', message.slice(0, 200), 33) });
+      engineProblems = await lookIfAsked(videoId, { engine, constraints: made.constraints, problems: engineProblems, threeMode: made.plan.use3d ? 'on' : 'off', job: made.job }, 33);
+    } else {
     // Materials fetched for this version must end up in it.
     if (options.requiredAssetIds?.length) {
       const required = projectAssets.filter(asset => options.requiredAssetIds.includes(asset.id));
       try {
-        await useMaterials({ file: path.join(workDir, 'index.html'), prompt: enrichedPrompt, assets: projectAssets, required,
+        const left = await useMaterials({ file: path.join(workDir, 'index.html'), prompt: enrichedPrompt, assets: projectAssets, required,
           onRetry: () => updateProgress(videoId, 'placing_materials', '🎞️ Se adaugă materialele noi în scene...', 33) });
+        materialProblems.push(...unusedProblem(left, wanted));
       } catch (e) { console.warn('[generate] Could not place the new materials:', e.message); }
     }
+    materialProblems.push(...await checkMedia(videoId, workDir, enrichedPrompt, projectAssets, 33));
+    if (materialProblems.length) await updateDebug(videoId, { materials_error: materialProblems.join(' · ') });
     await checkThree(videoId, engine, enrichedPrompt, projectAssets, 33);
+    await checkQuality(videoId, engine, enrichedPrompt, projectAssets, 33);
+    }
 
     // Narration: first the exact spoken lines and how to say them, then their audio.
     if (audioPrompt.trim() || options.useAudio) {
@@ -986,6 +1151,8 @@ async function generateInBackground(videoId, prompt, options) {
 
     // Subtitles require alignment against the actual recording. They are created
     // in the narration editor after alignment, never estimated from text length.
+
+    if (made) await reportJob(videoId, engine, made, engineProblems);
 
     // Save composition path
     const db = await getDb();

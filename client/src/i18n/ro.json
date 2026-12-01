@@ -69,6 +69,8 @@
     "audio_missing": "Video fără narațiune audio:",
     "render_failed": "Randarea MP4 nu a reușit:",
     "three_problem": "Scenele 3D pot apărea incomplet:",
+    "materials_problem": "Materiale:",
+    "quality_problem": "Probleme rămase după verificare:",
     "composition_title": "Previzualizare compoziție",
     "open_new_tab": "Deschide în tab nou",
     "narration": "Narare",

@@ -67,26 +67,48 @@ export class HyperFramesEngine {
     }
   }
 
+  /** The JSON report of a CLI command; it exits with an error when it finds one. */
+  async _report(args, timeout) {
+    const output = await new Promise((resolve, reject) => {
+      execFile('npx', ['hyperframes', ...args], { timeout, maxBuffer: 10 * 1024 * 1024 },
+        (err, stdout) => String(stdout || '').includes('{') ? resolve(String(stdout)) : reject(err || new Error('No report.')));
+    });
+    return JSON.parse(output.slice(output.indexOf('{')));
+  }
+
+  /** The errors of the static validator: `{ checked, findings: [{code, message}] }`. */
+  async lintFindings() {
+    try {
+      const report = await this._report(['lint', this.workDir, '--json'], 60000);
+      return { checked: true, findings: (report.findings || []).filter(finding => finding.severity === 'error')
+        .map(finding => ({ code: String(finding.code), message: [finding.message, finding.fixHint, finding.snippet].filter(Boolean).join(' ').replace(/\s+/g, ' ').slice(0, 600) })) };
+    } catch (e) {
+      console.warn('[lint] the composition could not be checked:', e.message);
+      return { checked: false, findings: [] };
+    }
+  }
+
   /**
-   * Play the composition in a browser; returns the messages of its runtime errors.
+   * Play the composition in a browser: `{ checked, findings }` with the messages
+   * of its runtime errors. `checked` is false when it could not be played, as the
+   * CLI skips the browser while the static validator still finds errors.
    * The CLI keeps its report in `.hyperframes/`, which project exports leave out.
    */
-  async check() {
+  async runtime() {
     try {
-      // The command exits with an error when it finds one; the report is on stdout either way.
-      const output = await new Promise((resolve, reject) => {
-        execFile('npx', ['hyperframes', 'check', this.workDir, '--json', '--no-contrast', '--no-craft', '--no-cache', '--samples', '5'],
-          { timeout: 180000, maxBuffer: 10 * 1024 * 1024 },
-          (err, stdout) => String(stdout || '').includes('{') ? resolve(String(stdout)) : reject(err || new Error('No report.')));
-      });
-      const findings = JSON.parse(output.slice(output.indexOf('{'))).runtime?.findings || [];
-      const messages = findings.filter(finding => finding.severity === 'error')
+      const report = await this._report(['check', this.workDir, '--json', '--no-contrast', '--no-craft', '--no-cache', '--samples', '5'], 180000);
+      const messages = (report.runtime?.findings || []).filter(finding => finding.severity === 'error')
         .map(finding => String(finding.message).replace(/\s+/g, ' ').slice(0, 600));
-      return [...new Set(messages)].slice(0, 6);
+      return { checked: !report.browserSkipped, findings: [...new Set(messages)].slice(0, 6) };
     } catch (e) {
       console.warn('[check] the composition could not be checked:', e.message);
-      return [];
+      return { checked: false, findings: [] };
     }
+  }
+
+  /** The runtime error messages alone, for callers that only correct what was found. */
+  async check() {
+    return (await this.runtime()).findings;
   }
 
   /**

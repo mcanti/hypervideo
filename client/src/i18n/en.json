@@ -69,6 +69,8 @@
     "audio_missing": "Video has no narration audio:",
     "render_failed": "The MP4 render failed:",
     "three_problem": "The 3D scenes may be incomplete:",
+    "materials_problem": "Materials:",
+    "quality_problem": "Problems left after checking:",
     "composition_title": "Composition preview",
     "open_new_tab": "Open in new tab",
     "narration": "Narration",

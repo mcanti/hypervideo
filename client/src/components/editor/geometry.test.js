@@ -1,8 +1,8 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { alignedPosition, anchorShift, pair, parsePair, resizeRect, snap, snapLines } from './geometry.js';
 import { showStyles } from './liveStyles.js';
 import { dropPlace, keyMove } from './LayerList.jsx';
-import { elementsAt } from './previewDom.js';
+import { elementsAt, momentShowing } from './previewDom.js';
 
 const frame = { width: 1280, height: 720 };
 
@@ -95,5 +95,28 @@ describe('the element tree', () => {
     expect(keyMove(items, 'a', 'ArrowRight')).toEqual({ targetId: 'box', position: 'inside' });
     expect(keyMove(items, 'in', 'ArrowLeft')).toEqual({ targetId: 'box', position: 'after' });
     expect([keyMove(items, 'box', 'ArrowUp'), keyMove(items, 'a', 'ArrowLeft'), keyMove(items, 'b', 'ArrowRight'), keyMove(items, 'v', 'ArrowUp')]).toEqual([null, null, null, null]);
+  });
+});
+
+describe('showing the element being edited', () => {
+  // A collage: each picture is opaque only in its own half second of a scene from 2 s to 4 s.
+  const collage = () => {
+    const doc = document.implementation.createHTMLDocument();
+    doc.body.innerHTML = '<section class="clip" style="opacity:0.01"><div><img data-edit-id="a"></div><div><img data-edit-id="c"></div><div style="display:none"><img data-edit-id="never"></div></section>';
+    Object.defineProperty(doc, 'defaultView', { value: { getComputedStyle: node => node.style } });
+    const [first, third] = doc.querySelectorAll('section > div');
+    const seek = vi.fn(time => { first.style.opacity = time >= 2 && time < 2.5 ? '1' : '0'; third.style.opacity = time >= 3 && time < 3.5 ? '1' : '0'; });
+    return { seek, player: { iframeElement: { contentDocument: doc, contentWindow: { __timelines: { main: { seek } } } } } };
+  };
+  it('goes to the middle of the time the element is on screen', () => {
+    const { player } = collage();
+    expect(momentShowing(player, 'a', 2, 4, 3.6)).toBeCloseTo(2.25, 1);
+    expect(momentShowing(player, 'c', 2, 4, 2.1)).toBeCloseTo(3.25, 1);
+  });
+  it('stays where it is when the element already shows, and gives up when it never does', () => {
+    const { player, seek } = collage();
+    expect(momentShowing(player, 'c', 2, 4, 3.4)).toBe(3.4);
+    expect(seek).toHaveBeenCalledTimes(1);
+    expect([momentShowing(player, 'never', 2, 4, 3), momentShowing(player, 'missing', 2, 4, 3), momentShowing(null, 'a', 2, 4, 3)]).toEqual([null, null, null]);
   });
 });

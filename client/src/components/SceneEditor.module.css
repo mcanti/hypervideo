@@ -1,6 +1,6 @@
 .editor { flex:1; min-height:0; display:flex; flex-direction:column; }
 .top { position:relative; flex:1; min-height:260px; display:grid; grid-template-columns:230px minmax(0,1fr) 340px; grid-template-rows:minmax(0,1fr); }
-.stage { min-width:0; min-height:0; display:flex; align-items:center; justify-content:center; padding:14px; background:#12131b; container-type:size; }
+.stage { min-width:0; min-height:0; overflow:hidden; display:flex; align-items:center; justify-content:center; padding:14px; background:#12131b; container-type:size; }
 /* The picture keeps its shape, so no black bars hide where the frame ends. */
 .frame { position:relative; flex-shrink:0; width:min(100cqw, 100cqh * var(--ratio)); aspect-ratio:var(--ratio); box-shadow:0 0 0 1px #4a4d66; }
 .inspector { display:flex; flex-direction:column; gap:10px; overflow:auto; padding:16px; border-left:1px solid #e8e8f0; }

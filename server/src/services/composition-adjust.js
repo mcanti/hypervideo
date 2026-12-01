@@ -7,7 +7,7 @@ export async function adjustComposition({ html, instruction, prompt, assets = []
   const model = new GoogleGenerativeAI(process.env.GEMINI_API_KEY).getGenerativeModel({model:'gemini-3.5-flash'});
   const threeRules = await threeEditGuide({ html, instruction, mode: threeMode });
   const result = await model.generateContent([
-    {text:'You edit existing HyperFrames HTML video compositions. Apply the requested adjustment to the provided HTML. Preserve all unspecified scenes, duration, timing, media, audio, subtitles and the HyperFrames timeline contract. Use only existing local media paths below when referring to assets. Return the entire complete HTML document only, with no markdown or explanation.'},
+    {text:'You edit existing HyperFrames HTML video compositions. Apply the requested adjustment to the provided HTML. Preserve all unspecified scenes, duration, timing, media, audio, subtitles and the HyperFrames timeline contract. Use only existing local media paths below when referring to assets, exactly as written; never invent file names or paths. If the adjustment asks for material that is not listed, leave the existing media unchanged. Return the entire complete HTML document only, with no markdown or explanation.'},
     ...(threeRules ? [{text:threeRules}] : []),
     {text:`Original brief:\n${prompt}\n\nAdjustment:\n${instruction}\n\nAvailable assets:\n${assets.map(a => `${a.name} (${a.kind}): ${a.path}`).join('\n')}\n\nExisting HTML:\n${html}`},
   ]);

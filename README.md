@@ -211,6 +211,22 @@ cd client && npm run test:watch
 - **Editable subtitles**: Word alignment and manual timing corrections, with SRT/WebVTT export
 - **Rate limiting**: Max 3 concurrent generations, queue depth 10, returns 429 when full
 
+## Materiale cerute în brief
+
+Un material poate fi menționat cu `@` sau descris în cuvinte: „un colaj cu imaginile care încep cu «secretary»”, „toate clipurile mele”, „logo-ul nostru”. Alegerea se face după nume, tip și originea materialului (nu după ce se vede în imagine); un număr cerut în brief este respectat. „Caută imagini potrivite pe Pexels” descarcă fotografii sau videoclipuri noi în „Materiale” (cel mult 12 pe căutare, 20 în total; necesită `PEXELS_API_KEY`). Același lucru funcționează în „Ajustare AI”. Sub previzualizare apare lista „Materiale alese din brief”, iar ce lipsește sau nu a ajuns în video apare ca avertisment. Dacă modelul numește fișiere care nu există, sunt înlocuite cu materiale reale sau raportate (`composition-media.js`). Codul: `server/src/services/brief-materials.js`.
+
+## Motorul cu unelte (`ENGINE=agent`)
+
+Generarea, „Ajustare AI” și „Surprinde-mă” pot rula cu un motor în care AI apelează unelte, iar codul verifică rezultatul (`server/src/services/engine/`):
+
+1. **Planificare** (`GEMINI_MODEL_PLANNER`): caută în „Materiale” (`search_materials`), se uită la imagini (`view_materials`), caută pe Pexels/Openverse (`search_stock`) și trimite planul (`submit_plan`): scene, durate, texte, materiale. Se descarcă doar ce apare în plan.
+2. **Scriere** (`GEMINI_MODEL_AUTHOR`): compoziția, dintr-o singură bucată, doar cu fișierele din plan.
+3. **Verificare și corecții** (maximum 3): `hyperframes lint`, fișiere lipsă, materiale cerute sau necerute, scene fără text, durată, erori 3D, scripturi cu acces la rețea. Ce rămâne apare ca avertisment.
+
+Ajustarea modifică fragmente sau scene (`replace_text`, `replace_scene`), iar scenele neatinse sunt verificate să rămână identice. Căutarea de materiale noi este oprită la video-sumar și când cererea spune „doar materialele mele” sau „fără stock”; limite: 5 căutări, 8 fișiere necerute (20 la cerere). „Verificare vizuală” din setările generale (oprită implicit) trimite AI câte un cadru din fiecare scenă. Sub previzualizare, „Ce a făcut AI” arată pașii, materialele, timpul și tokenii; urma completă este în `ai-trace.json`, lângă compoziția versiunii. Fiecare job are un termen total (`ENGINE_DEADLINE_MS`, 9 minute) și un plafon de tokeni (`ENGINE_TOKEN_LIMIT`, 1.000.000).
+
+Evaluare pe scenarii reale, pe o copie a datelor (nu pe stiva de lucru): `node scripts/eval-engine.mjs --base http://127.0.0.1:PORT/api --runs 3 --out rezultat.json`.
+
 ## Aspectul videoclipurilor
 
 La fiecare generare se alege o **direcție vizuală** (paletă, fonturi Google, compoziție, mișcare) dintre cele din `server/src/services/art-direction.js`, alta decât ultimele cinci din proiect. În „Setări video” poți fixa una sau poți renunța. Direcția automată nu se aplică dacă ai scris un „Stil vizual” sau folosești identitatea unui site. Culoarea și fontul proiectului se trimit doar dacă le alegi. Promptul compoziției este în `server/src/services/composer.js`: separă regulile tehnice (stricte) de design (liber) și cere ca textele să vină doar din brief și materiale.

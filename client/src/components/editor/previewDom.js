@@ -11,6 +11,43 @@ function visible(element) {
   return true;
 }
 
+// How much of an element comes through its containers, up to its scene.
+function opacityWithin(element) {
+  let opacity = 1;
+  for (let node = element; node?.nodeType === 1 && !node.classList.contains('clip'); node = node.parentElement) {
+    const style = node.ownerDocument.defaultView.getComputedStyle(node);
+    if (style.display === 'none' || style.visibility === 'hidden') return 0;
+    opacity *= Number(style.opacity === '' ? 1 : style.opacity);
+  }
+  return opacity;
+}
+
+const STEP = 0.1, CLEAR = 0.9;
+
+/**
+ * A moment between `from` and `to` at which an element can be seen: `now` if it
+ * shows well then, otherwise the middle of the longest stretch that shows it
+ * best. Null when it never appears or the animations cannot be sought.
+ */
+export function momentShowing(player, id, from, to, now) {
+  const element = find(player, id);
+  let timelines = [];
+  try { timelines = Object.values(player.iframeElement.contentWindow.__timelines || {}).filter(item => typeof item?.seek === 'function'); } catch { /* no access to the preview */ }
+  if (!element || !timelines.length) return null;
+  const at = time => { timelines.forEach(timeline => timeline.seek(time, false)); return opacityWithin(element); };
+  if (now >= from && now <= to && at(now) >= CLEAR) return now;
+  const samples = [];
+  for (let time = from + STEP / 2; time < to; time += STEP) samples.push({ time, opacity: at(time) });
+  const best = Math.max(0, ...samples.map(sample => sample.opacity));
+  if (best < 0.05) return null;
+  let longest = [], run = [];
+  for (const sample of samples) {
+    if (sample.opacity >= Math.min(CLEAR, best * 0.99)) run.push(sample.time); else run = [];
+    if (run.length > longest.length) longest = [...run];
+  }
+  return Math.round(longest[Math.floor(longest.length / 2)] * 100) / 100;
+}
+
 /** The size of the video frame, in its own pixels. */
 export function frameSize(player) {
   const view = documentOf(player)?.defaultView;

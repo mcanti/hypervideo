@@ -9,6 +9,9 @@ services:
       - PORT=3017
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - PEXELS_API_KEY=${PEXELS_API_KEY}
+      - ENGINE=${ENGINE:-}
+      - GEMINI_MODEL_PLANNER=${GEMINI_MODEL_PLANNER:-}
+      - GEMINI_MODEL_AUTHOR=${GEMINI_MODEL_AUTHOR:-}
       - NODE_ENV=production
       - CHROME_HEADLESS_SHELL_PATH=/usr/local/bin/chrome-headless-shell
       - WHISPERX_URL=http://alignment:8080

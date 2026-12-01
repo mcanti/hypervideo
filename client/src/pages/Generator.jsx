@@ -313,7 +313,7 @@ export default function Generator({ project = null, projectTitle = null, project
       rows={7}
       className={styles.promptTextarea}
     />
-    {project && <span className={styles.helpText}>{lang === 'ro' ? 'Scrie @ pentru a insera un material din proiect.' : 'Type @ to insert a project asset.'}</span>}
+    {project && <span className={styles.helpText}>{lang === 'ro' ? 'Scrie @ pentru un material sau descrie-l: „un colaj cu imaginile care încep cu …”. Poți cere și „caută imagini potrivite pe Pexels”.' : 'Type @ to insert an asset, or describe it: “a collage of the images starting with …”. You can also ask to “search Pexels for fitting images”.'}</span>}
     {source && <SourceVideoBox source={source} form={form} onChange={change} onEdit={() => setYoutubeDialog({ asset: source.link })} />}
     {looseLink && <div className={styles.suggestion} role="status"><span className={styles.helpText}>Ca să faci un sumar, linkul YouTube trebuie să fie în „Materiale”.</span>
       <div><button type="button" className={styles.assistButton} onClick={() => setYoutubeDialog(looseLink)}>Adaugă în materiale</button></div></div>}

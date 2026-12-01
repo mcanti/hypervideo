@@ -130,6 +130,25 @@ describe('element editing', () => {
     expect(body).toEqual({ ops: [{ type: 'deleteScene', sceneId: 'b' }] });
   });
 
+  it('names materials, keeps the chosen one selected and sends the replacement', async () => {
+    const [old, next] = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+    const before = { assets: data.assets, elements: data.elements.a };
+    data.assets = [{ id: old, name: 'secretara 1', kind: 'image', url: '/1.jpg' }, { id: next, name: 'secretara 2', kind: 'image', url: '/2.jpg' }, { id: 'v', name: 'clip', kind: 'video', url: '/v.mp4' }];
+    data.elements.a = [before.elements[0], item('e9', 'image', 'img', [], { label: `${old}.jpg`, src: `media/${old}.jpg`, movable: true })];
+    try {
+      const onSaved = await open();
+      // The tree and the list speak of materials by name, not by file.
+      fireEvent.click(tree().getByRole('button', { name: 'secretara 1' }));
+      const list = screen.getByLabelText('Materialul afișat');
+      expect(list).toHaveValue(old);
+      expect([...list.options].map(option => option.textContent)).toEqual(['secretara 1', 'secretara 2']);
+      fireEvent.change(list, { target: { value: next } });
+      expect(screen.getByLabelText('Materialul afișat')).toHaveValue(next);
+      expect(screen.getByRole('img', { name: 'Materialul ales: secretara 2' })).toHaveAttribute('src', '/2.jpg');
+      expect((await save(onSaved)).ops).toEqual([{ type: 'setSource', id: 'e9', assetId: next }]);
+    } finally { data.assets = before.assets; data.elements.a = before.elements; }
+  });
+
   it('applies code only when the server accepts it', async () => {
     const onSaved = await open();
     fireEvent.click(screen.getByRole('button', { name: 'Cod' }));

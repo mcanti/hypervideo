@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Check, Copy, Download, ExternalLink, Film, Loader, Monitor, RotateCcw } from 'lucide-react';
 import { useTranslation } from '../i18n/useTranslation.jsx';
 import RenderButton from './RenderButton.jsx';
+import AiReport from './AiReport.jsx';
 import styles from './PreviewStage.module.css';
 
 const fmtTime = seconds => `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const SAFE_MARGIN = 0.1;
-const WARNING_LABELS = { audio: 'preview.audio_missing', '3d': 'preview.three_problem', render: 'preview.render_failed' };
+const WARNING_LABELS = { audio: 'preview.audio_missing', '3d': 'preview.three_problem', render: 'preview.render_failed', materials: 'preview.materials_problem', quality: 'preview.quality_problem' };
 const PROGRESS_LABELS = { fetching_website: 'progress.extracting', generating_composition: 'progress.generating_content', generating_audio: 'progress.generating_audio' };
 
 /** True when visible text crosses the safe-area guide inside the composition. */
@@ -30,6 +31,15 @@ function textOutsideSafeArea(player) {
 
 /** The output side of the workspace: actions, player, messages and scene strip. */
 const number = value => Number(value).toLocaleString('ro-RO');
+
+/** The materials picked from the brief's words, so the choice can be checked. */
+function ChosenMaterials({ project = [], stock = [] }) {
+  if (!project.length && !stock.length) return null;
+  return <details className={styles.narration}>
+    <summary>Materiale alese din brief · {[project.length && `${project.length} din proiect`, stock.length && `${stock.length} noi de pe Pexels`].filter(Boolean).join(', ')}</summary>
+    <p>{[...project, ...stock].join('\n')}</p>
+  </details>;
+}
 
 /** What the analysis of a source video used. */
 function Consumption({ frames, frameLimit, transcriptCharacters, tokens, downloadedMB, transcribedOn, part }) {
@@ -154,7 +164,9 @@ export default function PreviewStage({ videoId, mode, status, error, formSize, s
         {error && <div className={styles.error} role="alert"><AlertCircle size={16} /><span>{error}</span></div>}
         {hasPreview && warnings.map(warning => <div className={styles.warning} role="status" key={warning.type}><AlertCircle size={16} /><span><b>{t(WARNING_LABELS[warning.type] || WARNING_LABELS.audio)}</b> {warning.message}</span></div>)}
         {hasPreview && status?.debugInfo?.art_direction && <p className={styles.direction}>Direcție vizuală: <b>{status.debugInfo.art_direction}</b></p>}
+        {hasPreview && status?.debugInfo?.brief_materials && <ChosenMaterials {...status.debugInfo.brief_materials} />}
         {hasPreview && status?.debugInfo?.source_video?.consumption && <Consumption {...status.debugInfo.source_video.consumption} />}
+        {hasPreview && status?.debugInfo?.ai && <AiReport {...status.debugInfo.ai} />}
         {safeArea && safeWarning && <p className={styles.warning} role="status">Textul vizibil depășește ghidul de zonă sigură și poate fi acoperit sau decupat.</p>}
         {scenes.length > 0 && <div className={styles.scenes}>
           <div className={styles.scenesHeader}><strong>Scene</strong><button type="button" className={styles.button} onClick={() => onEditScene(scenes[0].id)}><Film size={14} /> Editează în timeline</button></div>

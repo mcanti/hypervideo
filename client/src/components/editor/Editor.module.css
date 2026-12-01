@@ -67,3 +67,4 @@
 .code header .tabs { margin-right:auto; }
 .code textarea { flex:1; min-height:0; padding:12px; border:1px solid #2f3244; border-radius:10px; background:#15161f; color:#dfe2f2; font-family:var(--font-mono, monospace); font-size:12px; line-height:1.55; resize:none; tab-size:2; }
 .hint { margin:0; font-size:12px; color:#8b90a2; }
+.material { display:block; width:100%; max-height:180px; object-fit:contain; border-radius:8px; background:#2d2b40; }

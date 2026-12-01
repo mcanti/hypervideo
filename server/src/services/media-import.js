@@ -35,21 +35,26 @@ export function detectMedia(buffer) {
 export const pinnedLookup = selected => (_host, options, callback) => options?.all
   ? callback(null, [selected])
   : callback(null, selected.address, selected.family);
-/** Download a public file. Redirects are followed only when allowed, each one checked anew. */
-export async function downloadMedia(input, { redirects = 0 } = {}) {
+/** The URL and its checked address; throws for anything that is not a public web address. */
+export async function publicAddress(input) {
   let url;
   try { url = new URL(input); } catch { throw new Error('Invalid URL'); }
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) throw new Error('Only public HTTP(S) URLs are supported');
   const host = url.hostname.replace(/^\[|\]$/g, '');
   const addresses = net.isIP(host) ? [{ address: host, family: net.isIP(host) }] : await dns.lookup(host, { all: true, verbatim: true });
   if (!addresses.length || addresses.some(({address}) => !isPublicAddress(address))) throw new Error('URL must resolve to a public address');
-  const selected = addresses[0];
+  return { url, selected: addresses[0] };
+}
+
+/** Download a public file. Redirects are followed only when allowed, each one checked anew. */
+export async function downloadMedia(input, { redirects = 0, accept = 'image/*,video/*,audio/*' } = {}) {
+  const { url, selected } = await publicAddress(input);
   return new Promise((resolve, reject) => {
     const transport = url.protocol === 'https:' ? https : http;
-    const req = transport.get(url, { lookup: pinnedLookup(selected), timeout: 15000, headers: { 'Accept': 'image/*,video/*,audio/*', 'User-Agent': 'www2video' } }, res => {
+    const req = transport.get(url, { lookup: pinnedLookup(selected), timeout: 15000, headers: { 'Accept': accept, 'User-Agent': 'www2video' } }, res => {
       // A redirect is never followed blindly: its destination is validated like any URL.
       if (redirects > 0 && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume(); resolve(downloadMedia(new URL(res.headers.location, url).href, { redirects: redirects - 1 })); return;
+        res.resume(); resolve(downloadMedia(new URL(res.headers.location, url).href, { redirects: redirects - 1, accept })); return;
       }
       if (res.statusCode !== 200) { res.resume(); reject(new Error(`Media server returned HTTP ${res.statusCode}`)); return; }
       if (Number(res.headers['content-length']) > MAX_MEDIA_BYTES) { res.destroy(); reject(new Error('Media exceeds size limit')); return; }

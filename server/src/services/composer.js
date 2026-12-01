@@ -1,5 +1,5 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
-import { repairComposition } from './composition-repair.js';
+import { finalizeComposition } from './engine/finalize.js';
 import { selectThreeSkills, threeGuide } from './three-skills.js';
 import { findDirection } from './art-direction.js';
 
@@ -11,7 +11,35 @@ const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
  */
 export async function composeFromPrompt(prompt, options = {}) {
   const model = genAI.getGenerativeModel({ model: 'gemini-3.5-flash' });
+  const { system, user, threeRules, width, height, duration, brandLogoRelPath } = await compositionRequest(prompt, options);
 
+  // Retry up to 3 times with backoff on 503/429
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const result = await model.generateContent([
+        { text: system },
+        ...(threeRules ? [{ text: threeRules }] : []),
+        { text: user },
+      ]);
+      return finalizeComposition(result.response.text(), { width, height, duration, brandLogoRelPath });
+    } catch (err) {
+      lastError = err;
+      const isRetryable = err.message?.includes('503') || err.message?.includes('429') || err.message?.includes('500');
+      if (isRetryable && attempt < 2) {
+        const delay = (attempt + 1) * 5000;
+        console.log(`[composer] Gemini ${err.message?.slice(0, 50)}... retry ${attempt + 1}/3 in ${delay}ms`);
+        await new Promise(r => setTimeout(r, delay));
+      } else {
+        throw err;
+      }
+    }
+  }
+  throw lastError;
+}
+
+/** The instructions and the request a composition is written from, for either engine. */
+export async function compositionRequest(prompt, options = {}) {
   let duration = parseInt(options.duration) || 10;
   duration = Math.min(Math.max(duration, 1), 120);
   const width = options.width || 1280;
@@ -135,7 +163,7 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
   }
 
   // 3D only when the request needs it: the rules and reference notes are long.
-  const three = await selectThreeSkills({ brief: [prompt, options.creativeStyle].filter(Boolean).join('\n'), mode: options.threeD });
+  const three = options.three || await selectThreeSkills({ brief: [prompt, options.creativeStyle].filter(Boolean).join('\n'), mode: options.threeD });
   await options.onThree?.(three);
   const threeRules = three.use3d ? await threeGuide(three.skills, { width, height }) : '';
   if (three.use3d) brandSection.push('Build the 3D parts of this video with Three.js, following the 3D rules exactly.');
@@ -147,144 +175,7 @@ The total duration is EXACTLY ${duration} seconds. If there are multiple scenes,
     ? `${userPrompt}\n\n${brandSection.join('\n')}`
     : userPrompt;
 
-  // Retry up to 3 times with backoff on 503/429
-  let lastError;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const result = await model.generateContent([
-        { text: systemPrompt },
-        ...(threeRules ? [{ text: threeRules }] : []),
-        { text: fullPrompt },
-      ]);
-      let html = result.response.text();
-
-      // Clean stubborn markdown fences
-      html = html.replace(/^```html?\s*/gm, '');
-      html = html.replace(/^```\s*$/gm, '');
-      html = html.replace(/```/g, '');
-      html = html.trim();
-
-      // Replace brand logo placeholder with relative path (resolvable from workDir)
-      if (BRAND_LOGO_REL_PATH) {
-        html = html.replace(/__BRAND_LOGO__/g, BRAND_LOGO_REL_PATH);
-      }
-
-      // Extract actual HTML if wrapped oddly
-      if (!html.startsWith('<!DOCTYPE html') && !html.startsWith('<html')) {
-        const match = html.match(/<!DOCTYPE html[\s\S]*?<\/html>/i);
-        if (match) html = match[0];
-      }
-
-      // Fix 1: Ensure root div has data-width/data-height/data-duration/data-composition-id
-      if (!html.includes('data-width=')) {
-        html = html.replace(
-          /<div[^>]*id="root"[^>]*>/i,
-          (match) => {
-            let fixed = match;
-            if (!fixed.includes('data-width=')) fixed = fixed.replace('id="root"', `id="root" data-width="${width}" data-height="${height}"`);
-            if (!fixed.includes('data-composition-id=')) fixed = fixed.replace('data-width=', 'data-composition-id="main" data-width=');
-            if (!fixed.includes('data-duration=')) fixed = fixed.replace(`data-height="${height}"`, `data-height="${height}" data-duration="${duration}"`);
-            return fixed;
-          }
-        );
-      }
-
-      // Fix 2: Ensure <head> has GSAP script
-      if (!html.includes('gsap.min.js') && !html.includes('gsap@')) {
-        html = html.replace(
-          '</head>',
-          `  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>\n</head>`
-        );
-      }
-
-      // Fix 3: Ensure GSAP timeline with window.__timelines["main"] exists
-      if (!html.includes('window.__timelines')) {
-        // Find the last </script> before </body> and inject timeline
-        html = html.replace(
-          /(<\/script>)\s*<\/body>/i,
-          `$1
-    <script>
-      window.__timelines = window.__timelines || {};
-      const mainTl = gsap.timeline({ paused: true });
-      window.__timelines["main"] = mainTl;
-    </script>
-  </body>`
-        );
-      }
-
-      // Fix 4: Ensure clip sections have correct class and positioning
-      // Gemini might use display:flex on the scene instead of position:absolute
-      html = html.replace(
-        /<(section|div)([^>]*class="clip[^"]*"[^>]*?)style="([^"]*)"/g,
-        (match, tag, before, style) => {
-          if (style.includes('position:absolute') || style.includes('position: absolute')) return match;
-          return `<${tag}${before}style="position:absolute; inset:0; ${style}"`;
-        }
-      );
-
-      // Fix 5: Add position:absolute to root style if missing
-      html = html.replace(
-        /<div([^>]*id="root"[^>]*?)style="([^"]*)"/,
-        (match, before, style) => {
-          if (style.includes('position:relative') || style.includes('position: relative')) return match;
-          return `<div${before}style="position:relative; ${style}"`;
-        }
-      );
-
-      // Fix 6: Ensure data-duration on root matches requested duration
-      html = html.replace(
-        /(data-duration=)"(\d+)"/,
-        (match, attr, val) => {
-          return `${attr}"${duration}"`;
-        }
-      );
-
-      // Fix 6b: Ensure data-width and data-height on root match requested dimensions
-      html = html.replace(
-        /(<div[^>]*id="root"[^>]*?)data-width="(\d+)"/,
-        (match, before, val) => `${before}data-width="${width}"`
-      );
-      html = html.replace(
-        /(<div[^>]*id="root"[^>]*?)data-height="(\d+)"/,
-        (match, before, val) => `${before}data-height="${height}"`
-      );
-
-      // Fix 7: Strip .clip opacity:0 — NOT a HyperFrames convention, breaks GSAP from()
-      html = html.replace(/\.clip\s*\{\s*opacity\s*:\s*0\s*;?\s*\}\s*\/\*?\s*HyperFrames will manage visibility\s*\*?\//gi, '');
-      html = html.replace(/\.clip\s*\{\s*opacity\s*:\s*0\s*;?\s*\}/gi, '');
-
-      // Fix 8: Ensure root has data-start="0" (HyperFrames expects it)
-      if (!html.match(/<div[^>]*id="root"[^>]*data-start=/i)) {
-        html = html.replace(
-          /(<div[^>]*id="root"[^>]*?)>/i,
-          (match, before) => `${before} data-start="0">`
-        );
-      }
-
-      // Fix 9: page background fallback for clip edges. It must be CSS: an extra
-      // element before #root is treated by HyperFrames as the composition root.
-      const rootBgMatch = html.match(/background:\s*(#[a-fA-F0-9]{3,6})/);
-      if (rootBgMatch) {
-        html = html.replace('</head>', `  <style id="www2video-page-background">html,body{margin:0;background:${rootBgMatch[1]};}</style>\n</head>`);
-      }
-
-      // Fix 10: media structure the renderer can play (watermark is added at preview/render)
-      html = repairComposition(html);
-
-      return html;
-    } catch (err) {
-      lastError = err;
-      const isRetryable = err.message?.includes('503') || err.message?.includes('429') || err.message?.includes('500');
-      if (isRetryable && attempt < 2) {
-        const delay = (attempt + 1) * 5000;
-        console.log(`[composer] Gemini ${err.message?.slice(0, 50)}... retry ${attempt + 1}/3 in ${delay}ms`);
-        await new Promise(r => setTimeout(r, delay));
-      } else {
-        throw err;
-      }
-    }
-  }
-  throw lastError;
+  return { system: systemPrompt, user: fullPrompt, threeRules, width, height, duration, brandLogoRelPath: BRAND_LOGO_REL_PATH };
 }
 
 /**

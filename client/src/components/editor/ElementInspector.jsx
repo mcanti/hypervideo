@@ -4,6 +4,7 @@ import NumberField from './NumberField.jsx';
 import PositionPanel from './PositionPanel.jsx';
 import { appearanceOf } from './previewDom.js';
 import { pendingAnimation, pendingStyle, pendingText } from './useElementEdits.js';
+import { materialOf } from './materials.js';
 import fields from '../SceneEditor.module.css';
 import styles from './Editor.module.css';
 
@@ -45,6 +46,9 @@ export default function ElementInspector({ element, scene, ops, player, revision
   const family = (value('font-family').split(',')[0] || '').replace(/["']/g, '').trim();
   const hasText = element.kind === 'text' || element.kind === 'box';
   const isMedia = element.kind === 'image' || element.kind === 'video';
+  // The newest choice counts at once, before the rebuilt preview confirms it.
+  const replaced = ops.findLast(op => op.type === 'setSource' && op.id === element.id)?.assetId;
+  const material = isMedia ? assets.find(asset => asset.id === replaced) || materialOf(assets, element.src) : null;
   const z = Number(value('z-index')) || 0;
   const animation = pendingAnimation(ops, element.id) ?? element.anim;
   const animationType = animation?.type || 'original';
@@ -68,12 +72,17 @@ export default function ElementInspector({ element, scene, ops, player, revision
       {element.texts.map(text => <label className={fields.field} key={`${element.id}:${text.index}`}><span>{textLabel(element.tag)}{element.texts.length > 1 ? ` (partea ${text.index + 1})` : ''}</span>
         <textarea rows={3} maxLength={2000} value={pendingText(ops, element.id, text.index) ?? text.value} onChange={event => onChange({ type: 'setText', id: element.id, index: text.index, value: event.target.value })} />
       </label>)}
-      {isMedia && <label className={fields.field}><span>Înlocuiește cu alt material</span>
-        <select value="" onChange={event => event.target.value && onChange({ type: 'setSource', id: element.id, assetId: event.target.value })}>
-          <option value="">{element.src.split('/').pop() || 'Alege…'}</option>
-          {assets.filter(asset => asset.kind === element.kind).map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
-        </select>
-      </label>}
+      {isMedia && <>
+        <label className={fields.field}><span>Materialul afișat</span>
+          <select value={material?.id || ''} onChange={event => event.target.value && onChange({ type: 'setSource', id: element.id, assetId: event.target.value })}>
+            {!material && <option value="">{element.src.split('/').pop() || 'Alege…'}</option>}
+            {assets.filter(asset => asset.kind === element.kind).map(asset => <option key={asset.id} value={asset.id}>{asset.name}</option>)}
+          </select>
+        </label>
+        {material?.url && (element.kind === 'image'
+          ? <img className={styles.material} src={material.url} alt={`Materialul ales: ${material.name}`} />
+          : <video key={material.id} className={styles.material} src={`${material.url}#t=0.1`} muted preload="metadata" aria-label={`Materialul ales: ${material.name}`} />)}
+      </>}
       {element.kind === 'canvas' && <p className={fields.muted}>Desenul 3D este produs de un script: îl poți muta, redimensiona sau ascunde ca întreg. Detaliile se schimbă din „Cod” sau cu Ajustare AI.</p>}
       {!element.texts.length && !isMedia && element.kind !== 'canvas' && <p className={fields.muted}>Elementul nu are text propriu. Alege un element din interior sau schimbă-i stilul.</p>}
     </>}

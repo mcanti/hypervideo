@@ -40,6 +40,14 @@ describe('creative director', () => {
     generate.mockRejectedValueOnce(new Error('limit'));
     expect((await gatherStock('p', [request], { concept: 'c' }))[0].asset.id).toBe('asset-1');
   });
+  it('downloads a series when several are asked for, completing it from the search', async () => {
+    vi.mocked(searchStock).mockResolvedValue({ items: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].map(id => ({ id, type: 'video', thumbnail: `https://images.pexels.com/videos/${id}.jpg` })) });
+    generate.mockResolvedValueOnce(answer({ picks: [{ request: 0, id: '3' }, { request: 0, id: '8' }, { request: 0, id: '3' }, { request: 0, id: '9' }] }));
+    expect((await gatherStock('p', [{ ...request, count: 4 }], { concept: 'c' })).map(item => item.asset.id)).toEqual(['asset-3', 'asset-8', 'asset-1', 'asset-2']);
+    expect(generate.mock.calls[0][0].some(part => part.text?.includes('(4 needed)'))).toBe(true);
+    generate.mockRejectedValueOnce(new Error('limit'));
+    expect(await gatherStock('p', [{ ...request, count: 8 }], { concept: 'c' })).toHaveLength(8);
+  });
   it('removes invented references and lists the new media', () => {
     const brief = surpriseBrief('Cu @[logo](aaaa) și @[inventat](bbbb)', [{ id: 'aaaa' }], [{ asset: { id: 'cccc', name: 'Clip', kind: 'video' }, purpose: 'intro' }]);
     expect(brief).toContain('@[logo](aaaa) și inventat');

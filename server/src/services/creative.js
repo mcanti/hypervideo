@@ -62,7 +62,9 @@ Return JSON only:
   return result;
 }
 
-async function thumbnail(url) {
+const countOf = request => Math.max(1, request.count || 1);
+
+export async function thumbnail(url) {
   const source = new URL(url);
   if (source.protocol !== 'https:' || source.hostname !== 'images.pexels.com') return null;
   const response = await fetch(`${source.origin}${source.pathname}?auto=compress&cs=tinysrgb&h=260`, { signal: AbortSignal.timeout(10000) });
@@ -71,15 +73,21 @@ async function thumbnail(url) {
 
 /** Let the model look at the candidates; search order alone is often off topic. */
 async function chooseCandidates(concept, searches) {
-  const parts = [{ text: `Choose footage for this video concept: ${concept}\nFor each request pick the one candidate whose picture fits best. Leave a request out if none fits. Return JSON only: {"picks":[{"request":0,"id":"..."}]}` }];
+  const parts = [{ text: `Choose footage for this video concept: ${concept}\nFor each request pick as many candidates as it asks for, those whose pictures fit best, best first; one pick per line of the answer, repeating the request number. Leave out what does not fit. Return JSON only: {"picks":[{"request":0,"id":"..."}]}` }];
   for (const [index, search] of searches.entries()) {
-    parts.push({ text: `Request ${index}: ${search.request.query} — ${search.request.purpose}` });
+    parts.push({ text: `Request ${index} (${countOf(search.request)} needed): ${search.request.query} — ${search.request.purpose}` });
     const images = await Promise.all(search.items.map(item => thumbnail(item.thumbnail).catch(() => null)));
     search.items.forEach((item, i) => { if (images[i]) parts.push({ text: `Candidate id ${item.id}:` }, { inlineData: { mimeType: 'image/jpeg', data: images[i] } }); });
   }
   const { picks } = await ask(parts, { json: true, temperature: 0.1 });
   if (!Array.isArray(picks)) throw new Error('Invalid selection.');
-  return searches.map((search, index) => search.items.find(item => item.id === String(picks.find(pick => Number(pick.request) === index)?.id)) || null);
+  return searches.map((search, index) => {
+    const wanted = countOf(search.request);
+    const chosen = [...new Set(picks.filter(pick => Number(pick.request) === index).map(pick => search.items.find(item => item.id === String(pick.id))).filter(Boolean))];
+    // A series that is a few short is completed in the order of the search.
+    if (wanted > 1 && chosen.length) chosen.push(...search.items.filter(item => !chosen.includes(item)));
+    return chosen.slice(0, wanted);
+  });
 }
 
 /** Download the requested stock into the project. A failed request is skipped. */
@@ -87,19 +95,21 @@ export async function gatherStock(projectId, requests, { concept, orientation })
   const searches = (await Promise.all(requests.map(async request => {
     try {
       const { items } = await searchStock({ type: request.type, query: request.query, orientation, locale: 'en' });
-      return items.length ? { request, items: items.slice(0, CANDIDATES) } : null;
+      return items.length ? { request, items: items.slice(0, Math.max(CANDIDATES, countOf(request) + 4)) } : null;
     } catch (err) { console.warn('[surprise] stock search failed:', err.message); return null; }
   }))).filter(Boolean);
   if (!searches.length) return [];
   let chosen;
   try { chosen = await chooseCandidates(concept, searches); }
-  catch (err) { console.warn('[surprise] visual selection failed:', err.message); chosen = searches.map(search => search.items[0]); }
+  catch (err) { console.warn('[stock] visual selection failed:', err.message); chosen = searches.map(search => search.items.slice(0, countOf(search.request))); }
   const added = [];
-  for (const [index, item] of chosen.entries()) {
-    if (!item || added.some(entry => entry.asset.stock?.id === item.id)) continue;
+  for (const [index, items] of chosen.entries()) {
     const { request } = searches[index];
-    try { added.push({ asset: (await importStockAsset(projectId, { type: item.type, id: item.id, query: request.query })).asset, purpose: request.purpose }); }
-    catch (err) { console.warn('[surprise] stock download failed:', err.message); }
+    for (const item of items) {
+      if (added.some(entry => entry.asset.stock?.id === item.id)) continue;
+      try { added.push({ asset: (await importStockAsset(projectId, { type: item.type, id: item.id, query: request.query })).asset, purpose: request.purpose }); }
+      catch (err) { console.warn('[stock] download failed:', err.message); }
+    }
   }
   return added;
 }

@@ -41,6 +41,7 @@ export default function SettingsDialog({ onClose, onSaved }) {
   const mark = settings?.watermark, defaults = settings?.defaults;
   const setMark = changes => setSettings(current => ({ ...current, watermark: { ...current.watermark, ...changes } }));
   const setDefaults = changes => setSettings(current => ({ ...current, defaults: { ...current.defaults, ...changes } }));
+  const setAi = changes => setSettings(current => ({ ...current, ai: { ...current.ai, ...changes } }));
 
   const chooseImage = event => {
     const file = event.target.files?.[0]; event.target.value = '';
@@ -111,6 +112,11 @@ export default function SettingsDialog({ onClose, onSaved }) {
                 <p className={styles.hint}>Se aplică la previzualizare și la randare. Pentru un MP4 deja generat, apasă „Randează din nou”.</p>
               </div>
             </div>
+          </section>
+          <section className={styles.section}>
+            <h3>Generare cu AI</h3>
+            <label className={styles.check}><input type="checkbox" checked={!!settings.ai?.visualCheck} onChange={e => setAi({ visualCheck: e.target.checked })} /> Verificare vizuală</label>
+            <p className={styles.hint}>AI se uită la câte un cadru din fiecare scenă și corectează suprapunerile sau textele tăiate. Adaugă timp și consum de tokeni la fiecare generare și ajustare.</p>
           </section>
           <section className={styles.section}>
             <h3>Valori implicite pentru proiecte noi</h3>
