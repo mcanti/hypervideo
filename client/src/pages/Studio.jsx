@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { FolderPlus, Link, FolderOpen, Film, Archive, Copy, Plus, AlertCircle, Download, Upload, Settings, Pencil, Languages, Bug, Search, Check } from 'lucide-react';
 import { useTranslation } from '../i18n/useTranslation.jsx';
 import SettingsDialog from '../components/SettingsDialog.jsx';
@@ -10,6 +11,7 @@ import { youtubeLink, describeSource } from '../sourceVideo.js';
 import Generator from './Generator.jsx';
 import styles from './Studio.module.css';
 import { flushDraft } from './projectDraft.js';
+import { projectPath, slugOfPath, findBySlug } from '../projectSlug.js';
 
 async function request(url, options) {
   const response = await fetch(url, options);
@@ -24,7 +26,11 @@ const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 export default function Studio() {
   const { t, lang, toggleLang } = useTranslation();
   const [debugOpen, setDebugOpen] = useState(() => window.location.search.includes('debug=true'));
-  const [projects, setProjects] = useState([]);
+  // Null until the list has arrived, so an address is not judged before that.
+  const [list, setProjects] = useState(null);
+  const projects = list || [];
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
   const [project, setProject] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -44,7 +50,12 @@ export default function Studio() {
   const navigation = useRef(0);
   const workspaceRef = useRef(null);
   useEffect(() => { if (workspaceRef.current) workspaceRef.current.inert = navigating || snapshotting; }, [project?.id, navigating, snapshotting]);
-  const refreshProjects = useCallback(async () => setProjects(await request('/api/projects')), []);
+  const refreshProjects = useCallback(async () => { const next = await request('/api/projects'); setProjects(next); return next; }, []);
+  // The project the address asks for, which may still be loading, and the slug it had.
+  const requested = useRef(null);
+  const resolved = useRef(null);
+  // The address decides which project is open; choosing one only changes the address.
+  const show = (id, from = projects, replace = false) => navigate({ pathname: projectPath(from, id), search }, { replace });
   const openProject = useCallback(async id => {
     const sequence = ++navigation.current;
     setNavigating(true);
@@ -63,11 +74,47 @@ export default function Studio() {
     return next;
   }, []);
   useEffect(() => { refreshProjects().catch(e => setError(e.message)); }, [refreshProjects]);
+  const slug = slugOfPath(pathname);
+  useEffect(() => {
+    if (!list) return;
+    // Same address, new list: a renamed project moves to its new address.
+    const seen = resolved.current;
+    if (seen && seen.slug === slug && seen.id === requested.current && list.some(item => item.id === seen.id)) {
+      if (slugOfPath(projectPath(list, seen.id)) !== slug) {
+        resolved.current = { id: seen.id, slug: slugOfPath(projectPath(list, seen.id)) };
+        show(seen.id, list, true);
+      }
+      return;
+    }
+    const target = slug ? findBySlug(list, slug) : null;
+    resolved.current = target && { id: target.id, slug };
+    if (slug && !target) {
+      setError(`Proiectul „${slug}” nu există.`);
+      show(requested.current, list, true);
+    } else if (target && target.id !== requested.current) {
+      requested.current = target.id;
+      if (target.archived) setShowArchived(true);
+      openProject(target.id).catch(e => {
+        if (requested.current !== target.id) return;
+        // Back to the project that is still on screen.
+        setError(e.message);
+        requested.current = activeProject.current;
+        show(activeProject.current, list, true);
+      });
+    } else if (!slug && requested.current) {
+      requested.current = null;
+      const sequence = ++navigation.current, left = activeProject.current;
+      Promise.resolve(left && flushDraft(left)).then(() => {
+        if (sequence !== navigation.current) return;
+        activeProject.current = null; setProject(null); setVideo(null); setStockOpen(false); setNavigating(false);
+      }).catch(e => setError(e.message));
+    }
+  }, [slug, list]);
   // Errors stay in the dialog, so the typed name is not lost.
   async function createProject(name) {
     const item = await request('/api/projects', json('POST', { name }));
     setCreating(false);
-    try { await refreshProjects(); await openProject(item.id); }
+    try { show(item.id, await refreshProjects()); }
     catch (e) { setError(e.message); }
   }
 
@@ -99,7 +146,7 @@ export default function Studio() {
     catch (e) { setError(e.message); }
   }
   async function duplicate() {
-    try { setSnapshotting(true); await flushDraft(project.id); const copy = await request(`/api/projects/${project.id}/duplicate`, {method:'POST'}); await refreshProjects(); await openProject(copy.id); }
+    try { setSnapshotting(true); await flushDraft(project.id); const copy = await request(`/api/projects/${project.id}/duplicate`, {method:'POST'}); show(copy.id, await refreshProjects()); }
     catch(e) { setError(e.message); } finally { setSnapshotting(false); }
   }
   async function exportProject(event) {
@@ -120,12 +167,12 @@ export default function Studio() {
     } catch(e) { setError(e.message); } finally { setSnapshotting(false); }
   }
   async function importLegacy() {
-    try { setBusy(true); setError(''); const result=await request('/api/projects/import-legacy',{method:'POST'}); await refreshProjects(); if (result.projectId) await openProject(result.projectId); if (result.skipped?.length) setError(`${result.skipped.length} elemente din istoric nu au putut fi importate.`); }
+    try { setBusy(true); setError(''); const result=await request('/api/projects/import-legacy',{method:'POST'}); const next=await refreshProjects(); if (result.projectId) show(result.projectId, next); if (result.skipped?.length) setError(`${result.skipped.length} elemente din istoric nu au putut fi importate.`); }
     catch(e) { setError(e.message); } finally { setBusy(false); }
   }
   async function importProject(event) {
     const file=event.target.files?.[0]; event.target.value=''; if (!file) return;
-    try { setBusy(true); setError(''); const result=await request('/api/projects/import',{method:'POST',headers:{'Content-Type':'application/vnd.www2video.project+json'},body:file}); await refreshProjects(); await openProject(result.id); }
+    try { setBusy(true); setError(''); const result=await request('/api/projects/import',{method:'POST',headers:{'Content-Type':'application/vnd.www2video.project+json'},body:file}); show(result.id, await refreshProjects()); }
     catch(e) { setError(e.message); } finally { setBusy(false); }
   }
   async function renameProject() {
@@ -169,7 +216,7 @@ export default function Studio() {
       <aside className={styles.sidebar}>
         <div className={styles.sectionTitle}><span>PROIECTE</span><button type="button" onClick={()=>setCreating(true)} aria-label="Proiect nou" title="Proiect nou"><Plus size={16}/></button></div>
         <div className={styles.projectList}>
-          {projects.filter(p => showArchived || !p.archived).map(p => <button key={p.id} className={`${styles.projectButton} ${project?.id === p.id ? styles.active : ''}`} onClick={() => openProject(p.id).catch(e => setError(e.message))}><span className={styles.projectMark}>{p.name.slice(0,1).toUpperCase()}</span><span>{p.name}</span>{p.archived && <Archive size={13}/>}</button>)}
+          {projects.filter(p => showArchived || !p.archived).map(p => <button key={p.id} className={`${styles.projectButton} ${project?.id === p.id ? styles.active : ''}`} onClick={() => show(p.id)}><span className={styles.projectMark}>{p.name.slice(0,1).toUpperCase()}</span><span>{p.name}</span>{p.archived && <Archive size={13}/>}</button>)}
           {!projects.length && <p className={styles.muted}>Apasă + pentru a crea primul proiect.</p>}
         </div>
         <div className={styles.sidebarFooter}>

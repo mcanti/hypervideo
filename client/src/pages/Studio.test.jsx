@@ -1,10 +1,66 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { BrowserRouter } from 'react-router-dom';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { I18nProvider } from '../i18n/useTranslation.jsx';
 import Studio from './Studio.jsx';
 import Generator from './Generator.jsx';
 
+const studio = () => render(<I18nProvider><BrowserRouter><Studio /></BrowserRouter></I18nProvider>);
+const go = path => window.history.replaceState({}, '', path);
+
 describe('project studio', () => {
+  beforeEach(() => go('/'));
+  it('shows the chosen project in the address and follows the address', async () => {
+    const items = [{id:'slug-alpha',name:'Ghid.Live',createdAt:'1',assets:[],versions:[],brief:'Primul'},{id:'slug-beta',name:'Beta',createdAt:'2',assets:[],versions:[],brief:'Al doilea'}];
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (options?.method === 'PATCH') { const body = JSON.parse(options.body); if (body.name) items[0].name = body.name; return {ok:true,json:async()=>({})}; }
+      return {ok:true,json:async()=>url === '/api/projects' ? items.map(item=>({...item})) : {...items.find(item=>url.endsWith(item.id))}};
+    }));
+    studio();
+    fireEvent.click(await screen.findByRole('button',{name:/Ghid\.Live/}));
+    expect(await screen.findByDisplayValue('Primul')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/proiect/ghid-live');
+    fireEvent.click(screen.getByRole('button',{name:/Beta/}));
+    expect(await screen.findByDisplayValue('Al doilea')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/proiect/beta');
+    window.history.back();
+    expect(await screen.findByDisplayValue('Primul')).toBeInTheDocument();
+    vi.spyOn(window,'prompt').mockReturnValue('Nume nou');
+    fireEvent.click(screen.getByRole('button',{name:'Redenumește proiectul'}));
+    await waitFor(()=>expect(window.location.pathname).toBe('/proiect/nume-nou'));
+    expect(await screen.findByRole('heading',{name:'Nume nou'})).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    window.prompt.mockRestore();
+  });
+  it('keeps the open project when its old address passes to a namesake', async () => {
+    const items = [{id:'older-111',name:'Dublu',createdAt:'1',assets:[],versions:[],brief:'Cel vechi'},{id:'newer-222',name:'Dublu',createdAt:'2',assets:[],versions:[],brief:'Cel nou'}];
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => {
+      if (options?.method === 'PATCH') { const body = JSON.parse(options.body); if (body.name) items[0].name = body.name; return {ok:true,json:async()=>({})}; }
+      return {ok:true,json:async()=>url === '/api/projects' ? items.map(item=>({...item})) : {...items.find(item=>url.endsWith(item.id))}};
+    }));
+    go('/proiect/dublu');
+    studio();
+    expect(await screen.findByDisplayValue('Cel vechi')).toBeInTheDocument();
+    vi.spyOn(window,'prompt').mockReturnValue('Redenumit');
+    fireEvent.click(screen.getByRole('button',{name:'Redenumește proiectul'}));
+    await waitFor(()=>expect(window.location.pathname).toBe('/proiect/redenumit'));
+    expect(await screen.findByRole('heading',{name:'Redenumit'})).toBeInTheDocument();
+    expect(screen.getByDisplayValue('Cel vechi')).toBeInTheDocument();
+    window.prompt.mockRestore();
+  });
+  it('opens the project of a pasted address, keeping its query, and says when there is none', async () => {
+    const project = {id:'direct-1',name:'Direct',createdAt:'1',assets:[],versions:[],brief:'Din adresă'};
+    vi.stubGlobal('fetch', vi.fn(async url => ({ok:true,json:async()=>url === '/api/projects' ? [project] : project})));
+    go('/proiect/direct?debug=true');
+    const first = studio();
+    expect(await screen.findByDisplayValue('Din adresă')).toBeInTheDocument();
+    expect(window.location.search).toBe('?debug=true');
+    first.unmount();
+    go('/proiect/nu-exista');
+    studio();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Proiectul „nu-exista” nu există.');
+    expect(window.location.pathname).toBe('/');
+  });
   it('prevents edits while saving and opening another project', async () => {
     const first = {id:'navigation-a',name:'Alpha',brief:'Original',assets:[],versions:[]};
     const second = {id:'navigation-b',name:'Beta',brief:'Beta brief',assets:[],versions:[]};
@@ -17,7 +73,7 @@ describe('project studio', () => {
       return Promise.resolve({ok:true,json:async()=>({})});
     });
     vi.stubGlobal('fetch',fetcher);
-    render(<I18nProvider><Studio /></I18nProvider>);
+    studio();
     fireEvent.click(await screen.findByRole('button',{name:/Alpha/}));
     const prompt=await screen.findByPlaceholderText(/Descrie videoclipul/);
     fireEvent.change(prompt,{target:{value:'A draft that must survive'}});
@@ -31,7 +87,7 @@ describe('project studio', () => {
   it('opens a persisted project and displays its library', async () => {
     const project = { id:'project-1', name:'Campanie', brief:'', assets:[{id:'asset-1',name:'produs.png',kind:'image',url:'/asset'}], versions:[] };
     vi.stubGlobal('fetch', vi.fn(async url => ({ ok:true, json:async () => url === '/api/projects' ? [project] : project })));
-    render(<I18nProvider><Studio /></I18nProvider>);
+    studio();
     fireEvent.click(await screen.findByRole('button', {name:/Campanie/}));
     expect(await screen.findByText('produs.png')).toBeInTheDocument();
     expect(screen.getByText('Versiuni proiect')).toBeInTheDocument();
@@ -41,7 +97,7 @@ describe('project studio', () => {
     const project = { id:'yt-project', name:'Video', brief:'', assets:[youtube], versions:[] };
     const fetcher = vi.fn(async url => ({ok:true,json:async()=>url === '/api/projects' ? [project] : url.startsWith('/api/video/source-info') ? {title:'Alt video',author:'Cineva'} : project}));
     vi.stubGlobal('fetch', fetcher);
-    render(<I18nProvider><Studio /></I18nProvider>);
+    studio();
     fireEvent.click(await screen.findByRole('button', {name:/Video/}));
     fireEvent.click(await screen.findByRole('tab', {name:/Materiale/}));
     expect(await screen.findByText('45 s · fără narațiune · intervalul 1:00–final · 40 cadre')).toBeInTheDocument();
@@ -67,7 +123,7 @@ describe('project studio', () => {
     const project = { id:'drop-project', name:'Depozit', brief:'', assets:[], versions:[] };
     const fetcher = vi.fn(async url => url.includes('name=rau.txt') ? {ok:false,json:async()=>({error:'Unsupported or invalid media file'})} : {ok:true,json:async()=>url === '/api/projects' ? [project] : project});
     vi.stubGlobal('fetch', fetcher);
-    render(<I18nProvider><Studio /></I18nProvider>);
+    studio();
     fireEvent.click(await screen.findByRole('button', {name:/Depozit/}));
     const zone = await screen.findByText('Trage fișierele aici');
     const files = [new File(['a'],'rau.txt'), new File(['b'],'poza.png',{type:'image/png'})];
@@ -83,7 +139,7 @@ describe('project studio', () => {
       ? (attempts++ ? {ok:true,json:async()=>created} : {ok:false,json:async()=>({error:'Nu s-a putut crea.'})})
       : {ok:true,json:async()=>url === '/api/projects' ? (attempts > 1 ? [created] : []) : created});
     vi.stubGlobal('fetch', fetcher);
-    render(<I18nProvider><Studio /></I18nProvider>);
+    studio();
     expect(screen.queryByRole('textbox', {name:/Numele proiectului/})).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', {name:/Proiect nou/})[0]);
     const field = screen.getByRole('textbox', {name:/Numele proiectului/});

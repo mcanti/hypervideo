@@ -7,7 +7,8 @@ export default function App() {
     <I18nProvider>
       <BrowserRouter>
         <Routes>
-          <Route path="/" element={<Studio />} />
+          {/* One route, so the studio stays mounted while the address changes. */}
+          <Route path="*" element={<Studio />} />
         </Routes>
       </BrowserRouter>
     </I18nProvider>
